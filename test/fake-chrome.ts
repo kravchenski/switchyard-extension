@@ -9,6 +9,7 @@ export interface FakeTab {
     title: string;
     active: boolean;
     status: 'loading' | 'complete';
+    openerTabId?: number;
 }
 
 interface FakeGroup {
@@ -33,6 +34,7 @@ function event() {
 }
 
 const events = {
+    created: event(),
     updated: event(),
     removed: event(),
     detach: event(),
@@ -198,6 +200,7 @@ const chromeFake = {
             history.back.push(tab.url);
             finishNavigation(tab, next);
         },
+        onCreated: events.created,
         onUpdated: events.updated,
         onRemoved: events.removed,
     },
@@ -255,4 +258,12 @@ export function commandsOf(method: string) {
 /** The page in the tab goes to another address on its own, as a script or a redirect would. */
 export function pageNavigates(tabId: number, url: string) {
     finishNavigation(tabOrThrow(tabId), url);
+}
+
+/** The page in a tab opens a new tab, as a ctrl-click, a middle click or window.open would. */
+export function pageOpensTab(openerTabId: number, url: string) {
+    const opener = tabOrThrow(openerTabId);
+    const tab = addTab({ url, title: new URL(url).host, windowId: opener.windowId, openerTabId });
+    events.created.fire({ ...tab });
+    return tab;
 }

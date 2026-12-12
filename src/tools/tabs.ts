@@ -117,7 +117,7 @@ export const tabsContext: Tool = {
 
 export const tabsCreate: Tool = {
     name: 'tabs_create',
-    description: 'Open a new tab in the session group and make it current. Tabs you open are yours to close with tabs_close when the task is done. If the page redirects to another site, the user is asked about that site and the tab is closed when they decline.',
+    description: 'Open a new tab in the session group and make it current. Tabs you open are yours to close with tabs_close when the task is done. You can have up to 3; a tab that one of yours opens (a ctrl-click, a link with a new-tab target, window.open) counts too and is closed when you are at the limit. If the page redirects to another site, the user is asked about that site and the tab is closed when they decline.',
     inputSchema: {
         type: 'object',
         properties: { url: { type: 'string', description: 'Address to open; https is assumed when the protocol is missing. Defaults to a blank tab.' } },

@@ -1,6 +1,7 @@
-import { addTab, commandsOf, fake, pageNavigates, resetChrome } from './fake-chrome.ts';
+import { addTab, commandsOf, fake, pageNavigates, pageOpensTab, resetChrome } from './fake-chrome.ts';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
+import { MAX_AGENT_TABS, watchOpenedTabs } from '../src/background/session.ts';
 import { embeddedFrames, type FrameBox, type FrameQuery } from '../src/content/frames.ts';
 import { locateRef, snapshotPage } from '../src/content/snapshot.ts';
 import { computer } from '../src/tools/computer.ts';
@@ -399,5 +400,55 @@ describe('embedded frames from other sites', () => {
         frames = [payFrame];
         await run({ action: 'screenshot' });
         expect(fills).toEqual([[0, 50, 200, 150]]);
+    });
+});
+
+describe('tabs that an agent tab opens', () => {
+    beforeAll(() => {
+        watchOpenedTabs();
+    });
+
+    function agentTabs(count: number) {
+        const extra = Array.from({ length: count - 1 }, () => addTab({ url: 'https://shop.example/other' }).id);
+        fake.session.session = { createdTabIds: [tab.id, ...extra] };
+    }
+
+    function ctrlClickOpens(url: string) {
+        fake.command = (method, params) => {
+            if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased' && params.modifiers) pageOpensTab(tab.id, url);
+            return {};
+        };
+    }
+
+    function createdIds() {
+        return (fake.session.session as { createdTabIds?: number[] } | undefined)?.createdTabIds ?? [];
+    }
+
+    test('a tab opened from an agent tab joins the agent tabs and the session group', async () => {
+        agentTabs(1);
+        ctrlClickOpens('https://shop.example/item');
+        const result = await run({ action: 'left_click', coordinate: [5, 5], modifiers: 'ctrl' });
+        const opened = [...fake.tabs.values()].find(candidate => candidate.openerTabId === tab.id)!;
+        expect(createdIds()).toEqual([tab.id, opened.id]);
+        expect(opened.groupId).not.toBe(-1);
+        expect(JSON.stringify(result)).toContain(`Tab ${opened.id}`);
+    });
+
+    test('a tab opened past the limit is closed and the result says so', async () => {
+        agentTabs(MAX_AGENT_TABS);
+        ctrlClickOpens('https://shop.example/item');
+        const result = await run({ action: 'left_click', coordinate: [5, 5], modifiers: 'ctrl' });
+        expect([...fake.tabs.values()].some(candidate => candidate.openerTabId === tab.id)).toBe(false);
+        expect(createdIds()).toHaveLength(MAX_AGENT_TABS);
+        expect(JSON.stringify(result)).toContain('Closed');
+    });
+
+    test('a tab opened from a tab the agent did not open is left alone', async () => {
+        fake.session.session = { createdTabIds: [] };
+        ctrlClickOpens('https://shop.example/item');
+        await run({ action: 'left_click', coordinate: [5, 5], modifiers: 'ctrl' });
+        const opened = [...fake.tabs.values()].find(candidate => candidate.openerTabId === tab.id)!;
+        expect(opened.groupId).toBe(-1);
+        expect(createdIds()).toEqual([]);
     });
 });

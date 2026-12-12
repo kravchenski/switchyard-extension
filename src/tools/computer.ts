@@ -1,5 +1,5 @@
 import { ensureSiteAllowed, webOrigin, type SiteGrant } from '../background/permissions.ts';
-import { workTab, type WorkTab } from '../background/session.ts';
+import { openedTabNotes, workTab, type WorkTab } from '../background/session.ts';
 import { clickAt, dragBetween, hoverAt, insertText, locate, pressKeys, settle, viewportSize, wheelAt, type Point } from './input.ts';
 import { isZoomShortcut, parseKeySequence, parseModifiers } from './keys.ts';
 import { text, ToolError, type Args, type Tool, type ToolContext, type ToolResult } from './registry.ts';
@@ -180,6 +180,8 @@ export const computer: Tool = {
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
         if (args.action !== 'wait') webOrigin(tab.url);
-        return HANDLERS[args.action as Action](tab, args, context);
+        const result = await HANDLERS[args.action as Action](tab, args, context);
+        const notes = await openedTabNotes();
+        return notes.length ? { ...result, content: [...result.content, { type: 'text', text: notes.join('\n') }] } : result;
     },
 };

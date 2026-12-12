@@ -17,7 +17,7 @@ import { chatStream, listModels } from './gateway.ts';
 import { addPanel, confirmInPanel, hasPanel, postToPanels, resolveConfirm } from './panel.ts';
 import { confirmForBridge } from './permissions.ts';
 import { setPanelRunning, watchTabs } from './presence.ts';
-import { sessionTab } from './session.ts';
+import { sessionTab, watchOpenedTabs } from './session.ts';
 
 export const tools = new ToolRegistry().register(...TAB_TOOLS, computer, ...PAGE_TOOLS, formInput, uploadFile, createFile, askUser, useSkill, webSearch, webFetch);
 tools.register(browserBatch(tools));
@@ -58,6 +58,7 @@ function record(event: AgentEvent) {
 }
 
 watchTabs();
+watchOpenedTabs();
 
 // Files the agent makes show up in the chat with a download button.
 onFileCreated(file => record({ type: 'file', ...file }));

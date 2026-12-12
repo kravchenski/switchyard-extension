@@ -95,17 +95,60 @@ async function openAgentTabIds() {
     return open;
 }
 
-export async function openSessionTab(url: string | undefined, context: Pick<ToolContext, 'source'>) {
+let agentTabsQueue: Promise<unknown> = Promise.resolve();
+const openedNotes: string[] = [];
+let watchingOpened = false;
+
+/** Runs changes to the list of agent tabs one at a time, so two of them never count from the same list. */
+function oneAtATime<T>(work: () => Promise<T>) {
+    const run = agentTabsQueue.then(work);
+    agentTabsQueue = run.catch(() => undefined);
+    return run;
+}
+
+async function adoptOpened(tab: chrome.tabs.Tab) {
+    if (tab.id === undefined || tab.openerTabId === undefined) return;
     const open = await openAgentTabIds();
+    if (!open.includes(tab.openerTabId) || open.includes(tab.id)) return;
     if (open.length >= MAX_AGENT_TABS) {
-        throw new ToolError(`You already have ${open.length} tabs open (${open.join(', ')}). Reuse one with navigate, or close one with tabs_close first.`);
+        await chrome.tabs.remove(tab.id).catch(() => undefined);
+        openedNotes.push(`Closed a new tab that tab ${tab.openerTabId} opened: you already have ${open.length} tabs open, the most you can have. Close one with tabs_close first.`);
+        return;
     }
-    const groupId = await sessionGroupId();
-    const windowId = groupId === undefined ? undefined : (await chrome.tabGroups.get(groupId)).windowId;
-    const tab = await chrome.tabs.create({ url, active: true, windowId });
-    if (tab.id === undefined) throw new ToolError('Tab was not created');
-    await addToSessionGroup([tab.id]);
-    await writeState({ currentTabId: tab.id, createdTabIds: [...open, tab.id] });
+    await writeState({ createdTabIds: [...open, tab.id] });
+    await addToSessionGroup([tab.id]).catch(console.error);
+    openedNotes.push(`Tab ${tab.id} opened from tab ${tab.openerTabId}; it is one of your tabs now.`);
+}
+
+/** Called once by the service worker: tabs that an agent tab opens count as agent tabs, within the same limit. */
+export function watchOpenedTabs() {
+    if (watchingOpened) return;
+    watchingOpened = true;
+    chrome.tabs.onCreated.addListener((tab) => {
+        oneAtATime(() => adoptOpened(tab)).catch(console.error);
+    });
+}
+
+/** What happened to tabs that agent tabs opened since the last call, once they are counted or closed. */
+export async function openedTabNotes() {
+    await agentTabsQueue;
+    return openedNotes.splice(0);
+}
+
+export async function openSessionTab(url: string | undefined, context: Pick<ToolContext, 'source'>) {
+    const tab = await oneAtATime(async () => {
+        const open = await openAgentTabIds();
+        if (open.length >= MAX_AGENT_TABS) {
+            throw new ToolError(`You already have ${open.length} tabs open (${open.join(', ')}). Reuse one with navigate, or close one with tabs_close first.`);
+        }
+        const groupId = await sessionGroupId();
+        const windowId = groupId === undefined ? undefined : (await chrome.tabGroups.get(groupId)).windowId;
+        const created = await chrome.tabs.create({ url, active: true, windowId });
+        if (created.id === undefined) throw new ToolError('Tab was not created');
+        await addToSessionGroup([created.id]);
+        await writeState({ currentTabId: created.id, createdTabIds: [...open, created.id] });
+        return created as WorkTab;
+    });
     if (url) await waitForLoad(tab.id);
     const opened = await chrome.tabs.get(tab.id) as WorkTab;
     await markActive(opened, context.source);
@@ -116,9 +159,11 @@ export async function createdTabIds() {
     return (await readState()).createdTabIds ?? [];
 }
 
-export async function forgetTabs(tabIds: number[]) {
-    const remaining = (await createdTabIds()).filter(id => !tabIds.includes(id));
-    await writeState({ createdTabIds: remaining });
+export function forgetTabs(tabIds: number[]) {
+    return oneAtATime(async () => {
+        const remaining = (await createdTabIds()).filter(id => !tabIds.includes(id));
+        await writeState({ createdTabIds: remaining });
+    });
 }
 
 /** Puts tabs into the session's "Switchyard" group, creating the group on first use. */
