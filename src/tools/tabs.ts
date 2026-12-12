@@ -6,7 +6,7 @@ import { ensureUrlAllowed } from '../background/permissions.ts';
 
 const tabId = { type: 'integer', description: 'Tab id from tabs_context.' } as const;
 
-export function describeTab(tab: chrome.tabs.Tab) {
+function describeTab(tab: chrome.tabs.Tab) {
     return { tabId: tab.id, title: tab.title, url: tab.url, active: tab.active };
 }
 
@@ -21,7 +21,7 @@ async function allowOpening(url: string, tool: string, context: ToolContext) {
     await ensureUrlAllowed(url, tool, `Open ${shown}`, context);
 }
 
-export async function sessionContext() {
+async function sessionContext() {
     const tabs = await sessionTabs();
     const current = await sessionTab();
     if (!tabs.length) return { tabs: [], note: 'No session tabs yet. Open one with tabs_create, or navigate without a tabId.' };

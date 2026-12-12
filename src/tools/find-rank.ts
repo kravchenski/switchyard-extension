@@ -74,7 +74,7 @@ function stem(token: string) {
 const STOPWORDS = new Set(STOPWORD_LIST.map(stem));
 const SYNONYMS = SYNONYM_LIST.map(group => group.map(stem));
 
-export function tokens(value: string | undefined) {
+function tokens(value: string | undefined) {
     if (!value) return [];
     let text = value.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
     for (const [pattern, replacement] of PHRASES) text = text.replace(pattern, ` ${replacement} `);
@@ -98,7 +98,7 @@ interface Query {
     phrase: string;
 }
 
-export function parseQuery(query: string): Query {
+function parseQuery(query: string): Query {
     const all = tokens(query);
     const roles = new Set(all.flatMap(word => ROLE_WORDS[word] ?? []));
     const words = all.filter(word => !STOPWORDS.has(word) && !ROLE_WORDS[word]);
