@@ -27,11 +27,12 @@ interface FakeBrowser {
     injected: unknown[];
     confirms: ConfirmRequest[];
     approve: boolean;
+    closedWhileLoading: string[];
     openMax: number;
 }
 
 export const fake: FakeBrowser = {
-    tabs: new Map(), pages: {}, created: [], updated: [], removed: [], grouped: [], injected: [], confirms: [], approve: true, openMax: 0,
+    tabs: new Map(), pages: {}, created: [], updated: [], removed: [], grouped: [], injected: [], confirms: [], approve: true, openMax: 0, closedWhileLoading: [],
 };
 
 const originalChrome = globalThis.chrome;
@@ -75,7 +76,7 @@ export function errorText(result: ToolResult) {
 
 export function installFakeBrowser() {
     beforeEach(() => {
-        Object.assign(fake, { tabs: new Map(), pages: {}, created: [], updated: [], removed: [], grouped: [], injected: [], confirms: [], approve: true, openMax: 0 });
+        Object.assign(fake, { tabs: new Map(), pages: {}, created: [], updated: [], removed: [], grouped: [], injected: [], confirms: [], approve: true, openMax: 0, closedWhileLoading: [] });
         let nextId = 100;
         let openNow = 0;
         const store: Record<string, unknown> = {};
@@ -83,6 +84,10 @@ export function installFakeBrowser() {
         const onRemoved = event();
         const load = (tab: Tab) => {
             tab.status = 'loading';
+            if (fake.closedWhileLoading.some(prefix => tab.url?.startsWith(prefix))) {
+                setTimeout(() => void chrome.tabs.remove(tab.id), 1);
+                return;
+            }
             setTimeout(() => {
                 tab.status = 'complete';
                 onUpdated.emit(tab.id, { status: 'complete' }, tab);

@@ -105,3 +105,23 @@ describe('web_search', () => {
     });
 });
 
+
+test('moves on to the next engine when the search tab is closed while loading', async () => {
+    fake.closedWhileLoading = ['https://www.google.com/'];
+    fake.pages = { 'https://html.duckduckgo.com/html/': '<div class="result"><a class="result__a" href="https://duck.example/x">Duck</a></div>' };
+
+    const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+
+    expect(result.engine).toBe('duckduckgo');
+    expect(result.skipped).toEqual([{ engine: 'google', reason: 'The tab was closed before the page loaded' }]);
+    expect(fake.created).toHaveLength(2);
+});
+
+test('a search that Google answers lists no skipped engines', async () => {
+    fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
+
+    const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+
+    expect(Object.keys(result)).toEqual(['engine', 'query', 'results']);
+    expect(result.results).toHaveLength(3);
+});

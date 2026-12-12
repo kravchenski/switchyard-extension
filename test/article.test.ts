@@ -99,3 +99,58 @@ test('an empty page yields empty text instead of failing', () => {
 
     expect(article).toEqual({ title: 'Blank', url: 'https://example.com/', text: '', length: 0 });
 });
+
+test('keeps the article header but drops the page header and landmark roles', () => {
+    const page = parseHtml(`
+        <header><a href="/">Coast News</a> Subscribe today for full coverage</header>
+        <div role="navigation">Sections</div>
+        <article>
+          <header><h1>Rip currents</h1><p class="byline">By Rachel Carson</p></header>
+          ${longParagraph('A rip current')}
+          <div role="complementary">Related: surfing</div>
+          <div class="comment-body share">Kept because it says body</div>
+        </article>
+    `);
+
+    const article = extractArticle(page);
+
+    expect(article.text.split('\n').slice(0, 2)).toEqual(['# Rip currents', 'By Rachel Carson']);
+    expect(article.byline).toBe('By Rachel Carson');
+    expect(article.text).toContain('Kept because it says body');
+    for (const noise of ['Coast News', 'Sections', 'surfing']) expect(article.text).not.toContain(noise);
+});
+
+test('prefers the article body, then the longest article', () => {
+    const teaser = '<article><p>Short teaser about another story.</p></article>';
+    const story = `<article><h2>Long story</h2>${longParagraph('Erosion')}</article>`;
+    expect(extractArticle(parseHtml(`${teaser}${story}`)).text).toStartWith('## Long story');
+    const body = parseHtml(`<article><h1>Title outside</h1><div itemprop="articleBody">${longParagraph('Sediment')}</div></article>`);
+    expect(extractArticle(body).text).toStartWith('Sediment is explained');
+});
+
+test('renders table rows as cells and list items that hold paragraphs', () => {
+    const page = parseHtml(`
+        <main>
+          ${longParagraph('Tables')}
+          <table><tr><th>Port</th><th>High tide</th></tr><tr><td>Lisbon</td><td>06:12</td></tr></table>
+          <ol><li><p>Check the chart</p></li><li>Leave early<br>Come back</li></ol>
+        </main>
+    `);
+
+    expect(extractArticle(page).text.split('\n').slice(1)).toEqual([
+        'Port | High tide',
+        'Lisbon | 06:12',
+        '- Check the chart',
+        '- Leave early',
+        'Come back',
+    ]);
+});
+
+test('ignores author meta tags that are only links', () => {
+    const page = parseHtml(`
+        <meta property="article:author" content="https://social.example/ada">
+        <main><a rel="author" href="/ada">Ada Lovelace</a>${longParagraph('Engines')}</main>
+    `);
+
+    expect(extractArticle(page).byline).toBe('Ada Lovelace');
+});

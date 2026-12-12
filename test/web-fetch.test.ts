@@ -87,3 +87,22 @@ describe('web_fetch', () => {
         expect(errorText(await registry.call('web_fetch', { urls: Array(7).fill('https://a.example/') }, context()))).toContain('urls');
     });
 });
+
+test('reports a page whose tab was closed while loading and still closes nothing twice', async () => {
+    fake.closedWhileLoading = ['https://gone.example/'];
+
+    const [page] = body(await registry.call('web_fetch', { urls: ['https://gone.example/'] }, context()));
+
+    expect(page).toEqual({ url: 'https://gone.example/', title: '', text: '', error: 'The tab was closed before the page loaded' });
+    expect(fake.tabs.size).toBe(0);
+});
+
+test('shortens very long urls in the permission prompt and keeps text at the limit whole', async () => {
+    const url = `https://long.example/${'a'.repeat(300)}`;
+    fake.pages = { 'https://long.example/': `<article><p>${'x'.repeat(500)}</p></article>` };
+
+    const [page] = body(await registry.call('web_fetch', { urls: [url], max_chars_per_page: 500 }, context()));
+
+    expect(fake.confirms[0]!.summary).toContain(`Open ${url.slice(0, 200)}… on https://long.example`);
+    expect(page.text).toBe('x'.repeat(500));
+});

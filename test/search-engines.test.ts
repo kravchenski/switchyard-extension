@@ -174,3 +174,61 @@ describe('Bing results page', () => {
         expect(engine('bing').parse(page)).toEqual({ results: [], blocked: 'captcha' });
     });
 });
+
+describe('edge cases', () => {
+    test('a site filter given as a url is reduced to its host', () => {
+        const url = new URL(engine('google').url({ query: ' tides ', maxResults: 8, site: 'https://www.noaa.gov/' }));
+        expect(url.searchParams.get('q')).toBe('tides site:www.noaa.gov');
+    });
+
+    test('Bing asks for the last 365 days when the recency is a year', () => {
+        const now = Date.UTC(2026, 0, 2);
+        const url = new URL(engine('bing').url({ query: 'tides', maxResults: 8, recency: 'year' }, now));
+        const today = Math.floor(now / 86_400_000);
+        expect(url.searchParams.get('filters')).toBe(`ex1:"ez5_${today - 365}_${today}"`);
+        expect(url.searchParams.get('count')).toBe('8');
+    });
+
+    test('Google falls back to the search container, reads marked snippets and ignores links outside it', () => {
+        const page = parseHtml(`
+            <div id="search">
+              <div class="g"><a href="https://www.google.com/url?url=https://docs.example/a&amp;ved=1"><h3>Docs</h3></a><span data-sncf="1">Marked snippet</span><div>Much longer text that is not the marked snippet at all</div></div>
+              <div class="g"><a href="javascript:void(0)"><h3>Script link</h3></a></div>
+              <div class="g"><a href="https://empty.example/"><h3></h3></a></div>
+            </div>
+            <div class="g"><a href="https://outside.example/"><h3>Outside</h3></a></div>
+        `, 'https://www.google.com/search?q=docs');
+
+        expect(engine('google').parse(page)).toEqual({
+            results: [{ title: 'Docs', url: 'https://docs.example/a', snippet: 'Marked snippet', site: 'docs.example' }],
+        });
+    });
+
+    test('Google reports unusual traffic shown on the search page itself', () => {
+        const page = parseHtml('<div>Our systems have detected unusual traffic from your network.</div>', 'https://www.google.com/search?q=tides');
+        expect(engine('google').parse(page)).toEqual({ results: [], blocked: 'captcha' });
+    });
+
+    test('a block page that still lists results is treated as results', () => {
+        const page = parseHtml(`
+            <div id="bnp_container">We use cookies</div>
+            <ol id="b_results"><li class="b_algo"><h2><a href="https://r.example/">Result</a></h2></li></ol>
+        `, 'https://www.bing.com/search?q=tides');
+        expect(engine('bing').parse(page)).toEqual({ results: [{ title: 'Result', url: 'https://r.example/', snippet: '', site: 'r.example' }] });
+    });
+
+    test('Bing reports its consent banner when it shows no results', () => {
+        const page = parseHtml('<div id="bnp_container">We use cookies</div><ol id="b_results"></ol>', 'https://www.bing.com/search?q=tides');
+        expect(engine('bing').parse(page)).toEqual({ results: [], blocked: 'consent' });
+    });
+
+    test('Bing keeps tracking links it cannot decode out of the results', () => {
+        const page = parseHtml(`
+            <ol id="b_results">
+              <li class="b_algo"><h2><a href="https://www.bing.com/ck/a?u=zzplain">Opaque</a></h2></li>
+              <li class="b_algo"><h2><a href="https://www.bing.com/ck/a?u=a1%%%">Broken</a></h2></li>
+            </ol>
+        `, 'https://www.bing.com/search?q=tides');
+        expect(engine('bing').parse(page)).toEqual({ results: [] });
+    });
+});
