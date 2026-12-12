@@ -101,3 +101,34 @@ test('tabs_close asks before closing a tab the agent did not open and keeps it w
 test('tabs_close needs a tab id', async () => {
     expect((await registry.call('tabs_close', {}, context)).isError).toBe(true);
 });
+
+test('tabs_create stops at three open agent tabs and names them so the agent reuses or closes one', async () => {
+    const opened = [];
+    for (let index = 0; index < 3; index++) opened.push(body(await registry.call('tabs_create', { url: `https://site${index}.example/` }, context)).tabId);
+
+    const fourth = await registry.call('tabs_create', { url: 'https://site3.example/' }, context);
+
+    expect(fourth.isError).toBe(true);
+    expect(fourth.content[0]!.type === 'text' && fourth.content[0]!.text).toContain(opened.join(', '));
+    expect(fake.tabs.size).toBe(3);
+});
+
+test('a closed agent tab frees its place for a new one', async () => {
+    const opened = [];
+    for (let index = 0; index < 3; index++) opened.push(body(await registry.call('tabs_create', {}, context)).tabId);
+    await registry.call('tabs_close', { tabId: opened[0] }, context);
+
+    const next = await registry.call('tabs_create', {}, context);
+
+    expect(next.isError).toBeFalsy();
+});
+
+test('a tab the user closed by hand no longer counts toward the limit', async () => {
+    const opened = [];
+    for (let index = 0; index < 3; index++) opened.push(body(await registry.call('tabs_create', {}, context)).tabId);
+    await chrome.tabs.remove(opened[1]);
+
+    const next = await registry.call('tabs_create', {}, context);
+
+    expect(next.isError).toBeFalsy();
+});

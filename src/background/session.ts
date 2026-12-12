@@ -86,14 +86,26 @@ export async function sessionTab() {
     return tabs.find(tab => tab.id === currentTabId) ?? tabs[0];
 }
 
+export const MAX_AGENT_TABS = 3;
+
+async function openAgentTabIds() {
+    const known = await createdTabIds();
+    const open = (await Promise.all(known.map(id => chrome.tabs.get(id).then(() => id, () => undefined)))).filter((id): id is number => id !== undefined);
+    if (open.length !== known.length) await writeState({ createdTabIds: open });
+    return open;
+}
+
 export async function openSessionTab(url: string | undefined, context: Pick<ToolContext, 'source'>) {
+    const open = await openAgentTabIds();
+    if (open.length >= MAX_AGENT_TABS) {
+        throw new ToolError(`You already have ${open.length} tabs open (${open.join(', ')}). Reuse one with navigate, or close one with tabs_close first.`);
+    }
     const groupId = await sessionGroupId();
     const windowId = groupId === undefined ? undefined : (await chrome.tabGroups.get(groupId)).windowId;
     const tab = await chrome.tabs.create({ url, active: true, windowId });
     if (tab.id === undefined) throw new ToolError('Tab was not created');
     await addToSessionGroup([tab.id]);
-    const { createdTabIds = [] } = await readState();
-    await writeState({ currentTabId: tab.id, createdTabIds: [...createdTabIds, tab.id] });
+    await writeState({ currentTabId: tab.id, createdTabIds: [...open, tab.id] });
     if (url) await waitForLoad(tab.id);
     const opened = await chrome.tabs.get(tab.id) as WorkTab;
     await markActive(opened, context.source);
