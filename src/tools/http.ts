@@ -82,16 +82,30 @@ function privateIpv4([a, b]: number[]) {
 
 function ipv4Parts(host: string) {
     const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
-    return match ? match.slice(1).map(Number) : undefined;
+    const parts = match?.slice(1).map(Number);
+    return parts?.every(part => part <= 255) ? parts : undefined;
 }
 
-function ipv6Groups(host: string) {
-    if (!host.startsWith('[') || !host.endsWith(']')) return undefined;
-    const [head, tail] = host.slice(1, -1).split('::');
-    const groups = (part: string | undefined) => (part ? part.split(':').map(group => parseInt(group, 16)) : []);
-    const [left, right] = [groups(head), groups(tail)];
-    if (tail === undefined) return left;
-    return [...left, ...Array<number>(8 - left.length - right.length).fill(0), ...right];
+function withHexTail(address: string) {
+    const dotted = /^(.*:)(\d+\.[\d.]*)$/.exec(address);
+    if (!dotted) return address;
+    const parts = ipv4Parts(dotted[2]!);
+    if (!parts) return undefined;
+    const [a = 0, b = 0, c = 0, d = 0] = parts;
+    return `${dotted[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+}
+
+function ipv6Groups(address: string) {
+    const bare = address.startsWith('[') && address.endsWith(']') ? address.slice(1, -1) : address;
+    if (!bare.includes(':') || !/^[0-9a-f:.]+$/i.test(bare)) return undefined;
+    const text = withHexTail(bare);
+    const halves = text?.split('::');
+    if (!halves || halves.length > 2) return undefined;
+    const groups = (part: string) => (part ? part.split(':') : []);
+    const [left, right = []] = halves.map(groups);
+    if (![...left!, ...right].every(group => /^[0-9a-f]{1,4}$/i.test(group))) return undefined;
+    const filled = halves.length === 2 ? [...left!, ...Array<string>(8 - left!.length - right.length).fill('0'), ...right] : left!;
+    return filled.length === 8 ? filled.map(group => parseInt(group, 16)) : undefined;
 }
 
 function privateIpv6(groups: number[]) {
@@ -102,11 +116,18 @@ function privateIpv6(groups: number[]) {
     return zeroPrefix(5) && sixth === 0xffff && privateIpv4([seventh >> 8, seventh & 0xff]);
 }
 
+export function isIpAddress(address: string) {
+    return !!ipv4Parts(address) || !!ipv6Groups(address);
+}
+
+export function isPrivateIp(address: string) {
+    const ipv4 = ipv4Parts(address);
+    if (ipv4) return privateIpv4(ipv4);
+    const ipv6 = ipv6Groups(address);
+    return !!ipv6 && privateIpv6(ipv6);
+}
+
 export function isPrivateAddress(url: string) {
     const host = new URL(url).hostname;
-    if (privateName(host)) return true;
-    const ipv4 = ipv4Parts(host);
-    if (ipv4) return privateIpv4(ipv4);
-    const ipv6 = ipv6Groups(host);
-    return !!ipv6 && privateIpv6(ipv6);
+    return privateName(host) || isPrivateIp(host);
 }
