@@ -4,6 +4,7 @@ import { formatSize, MAX_ATTACHMENT_BYTES, type Attachment } from '../shared/att
 import { loadSettings, saveSettings } from '../shared/settings.ts';
 import { renderMarkdown } from './markdown.ts';
 import { filterModels } from './model-filter.ts';
+import { stepLabel, stepsTitle } from './steps.ts';
 
 const $ = <T extends Element>(selector: string) => document.querySelector<T>(selector)!;
 
@@ -29,6 +30,7 @@ const MAX_FILES = 5;
 const PROMPT_PLACEHOLDER = prompt.placeholder;
 
 const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+const CHEVRON_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" class="chevron"><path d="m9 6 6 6-6 6"/></svg>';
 
 let pendingConfirm: string | undefined;
 let lastAssistant: HTMLLIElement | undefined;
@@ -45,6 +47,7 @@ let model = '';
 let models: string[] = [];
 let modelsError: string | undefined;
 const toolItems = new Map<string, HTMLDetailsElement>();
+const actFreely = $<HTMLButtonElement>('#act-freely');
 let port = connect();
 
 function connect() {
@@ -153,29 +156,35 @@ function render(event: AgentEvent) {
             break;
         }
         case 'tool-start': {
-            const li = item('tool');
             const details = document.createElement('details');
+            details.className = 'step running';
+            details.dataset.name = event.name;
             const summary = document.createElement('summary');
-            const name = document.createElement('span');
-            name.className = 'tool-name';
-            name.textContent = event.name;
-            const note = document.createElement('span');
-            note.className = 'tool-note';
-            note.textContent = event.source === 'bridge' ? 'from a coding agent · running' : 'running';
-            summary.append(name, note);
+            const mark = document.createElement('span');
+            mark.className = 'step-mark';
+            const label = document.createElement('span');
+            label.className = 'step-text';
+            const [verb, ...detail] = stepLabel(event.name, event.args).split('  ');
+            const verbText = document.createElement('span');
+            verbText.className = 'step-verb';
+            verbText.textContent = verb!;
+            label.append(verbText, detail.length ? ` ${detail.join('  ')}` : '');
+            if (event.source === 'bridge') label.title = 'From a coding agent';
+            summary.append(mark, label);
+            summary.insertAdjacentHTML('beforeend', CHEVRON_ICON);
             const args = document.createElement('pre');
             args.textContent = event.args;
             details.append(summary, args);
-            li.append(details);
+            stepsGroup().list.append(details);
+            refreshGroup();
             toolItems.set(event.id, details);
             break;
         }
         case 'tool-end': {
             const details = toolItems.get(event.id);
             if (!details) break;
+            details.classList.remove('running');
             details.classList.toggle('failed', event.isError);
-            const note = details.querySelector('.tool-note')!;
-            note.textContent = note.textContent!.replace('running', event.isError ? 'failed' : 'done');
             const result = document.createElement('pre');
             result.textContent = event.text;
             details.append(result, ...images(event.images));
@@ -185,6 +194,39 @@ function render(event: AgentEvent) {
             item('error', event.message);
             break;
     }
+}
+
+function stepsGroup() {
+    const last = messages.lastElementChild;
+    if (last?.classList.contains('steps')) return { li: last as HTMLLIElement, list: last.querySelector('ol')! };
+    const li = item('steps single');
+    const header = document.createElement('button');
+    header.type = 'button';
+    header.className = 'steps-header';
+    header.setAttribute('aria-expanded', 'true');
+    header.addEventListener('click', () => {
+        const open = li.classList.toggle('collapsed');
+        header.setAttribute('aria-expanded', String(!open));
+    });
+    const list = document.createElement('ol');
+    list.className = 'steps-list';
+    li.append(header, list);
+    return { li, list };
+}
+
+function refreshGroup() {
+    const { li, list } = stepsGroup();
+    const names = [...list.children].map(step => (step as HTMLElement).dataset.name ?? '');
+    li.classList.toggle('single', names.length === 1);
+    const header = li.querySelector('.steps-header')!;
+    header.textContent = stepsTitle(names);
+    header.insertAdjacentHTML('beforeend', CHEVRON_ICON);
+}
+
+async function showActFreely() {
+    const { askBeforeActing } = await loadSettings();
+    actFreely.setAttribute('aria-pressed', String(!askBeforeActing));
+    actFreely.title = askBeforeActing ? 'Ask before acting on a new site' : 'Acting on new sites without asking';
 }
 
 function setRunning(next: boolean) {
@@ -201,11 +243,11 @@ function showModelName() {
 
 function updateSendButton() {
     sendButton.disabled = !prompt.value.trim() && !(attachments.length && !pendingQuestion);
+    sendButton.hidden = sendButton.disabled || (running && pendingQuestion === undefined);
 }
 
 function updateComposer() {
     const answering = pendingQuestion !== undefined;
-    sendButton.hidden = running && !answering;
     stopButton.hidden = !running || answering;
     prompt.disabled = running && !answering;
     prompt.placeholder = answering ? 'Type your own answer, or press 1-9 to pick an option' : PROMPT_PLACEHOLDER;
@@ -412,7 +454,8 @@ function closeModelMenu() {
 
 function showBridge(status: BridgeStatus) {
     bridgeStatus.hidden = !status.enabled;
-    bridgeStatus.textContent = status.connected ? 'MCP' : 'MCP offline';
+    bridgeStatus.className = `chip ${status.connected ? 'ok' : 'error'}`;
+    bridgeStatus.textContent = status.connected ? '' : 'MCP offline';
     bridgeStatus.title = status.connected
         ? 'Coding agents can use this browser through Switchyard'
         : `${status.error ?? 'Switchyard is not reachable'}. Retrying.`;
@@ -488,6 +531,12 @@ document.addEventListener('drop', (event) => {
 });
 $('#new-chat').addEventListener('click', () => send({ type: 'reset' }));
 $('#open-options').addEventListener('click', () => chrome.runtime.openOptionsPage());
+actFreely.addEventListener('click', async () => {
+    const { askBeforeActing } = await loadSettings();
+    await saveSettings({ askBeforeActing: !askBeforeActing });
+    await showActFreely();
+});
+void showActFreely();
 $('#confirm-allow').addEventListener('click', () => answerConfirm(true));
 $('#confirm-deny').addEventListener('click', () => answerConfirm(false));
 modelButton.addEventListener('click', () => (modelMenu.hidden ? openModelMenu() : closeModelMenu()));

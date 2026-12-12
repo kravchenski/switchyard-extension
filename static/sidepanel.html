@@ -12,17 +12,15 @@
         <span id="bridge-status" class="chip" hidden></span>
         <div class="spacer"></div>
         <button id="new-chat" type="button" class="icon-button" aria-label="New chat" title="New chat">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.5V19H8l-4 3V5h9"/><path d="M18 3v6"/><path d="M15 6h6"/></svg>
         </button>
         <button id="open-options" type="button" class="icon-button" aria-label="Settings" title="Settings">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="filled"><rect x="4" y="10.5" width="3" height="3"/><rect x="10.5" y="10.5" width="3" height="3"/><rect x="17" y="10.5" width="3" height="3"/></svg>
         </button>
     </header>
 
     <main id="scroll">
-        <div id="empty" class="empty">
-            <img src="icons/icon-128.png" alt="Switchyard" width="56" height="56">
-        </div>
+        <div id="empty" class="empty"></div>
         <ol id="messages" class="messages" aria-live="polite"></ol>
     </main>
 
@@ -39,9 +37,12 @@
             <textarea id="prompt" rows="1" placeholder="How can I help you today?" aria-label="Message"></textarea>
             <div class="composer-bar">
                 <button id="attach" type="button" class="icon-button" aria-label="Attach files" title="Attach files">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 0 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
                 </button>
                 <input id="file-input" type="file" multiple hidden>
+                <button id="act-freely" type="button" class="icon-button" aria-pressed="false" aria-label="Act without asking" title="Ask before acting on a new site">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 7 6-7 6V6Z"/><path d="m13 6 7 6-7 6V6Z"/></svg>
+                </button>
                 <div class="spacer"></div>
                 <div class="picker">
                     <button id="model-button" type="button" class="model-button" aria-haspopup="menu" aria-expanded="false" title="Model">
@@ -53,7 +54,7 @@
                         <div id="model-list" role="menu"></div>
                     </div>
                 </div>
-                <button id="send" type="submit" class="round-button" aria-label="Send" title="Send">
+                <button id="send" type="submit" class="round-button" aria-label="Send" title="Send" hidden>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
                 </button>
                 <button id="stop" type="button" class="round-button stop" aria-label="Stop" title="Stop" hidden>

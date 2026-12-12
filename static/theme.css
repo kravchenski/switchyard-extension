@@ -1,42 +1,38 @@
-/* Switchyard desktop palette (desktop/src/ui.rs), shared by the side panel and settings. */
+/* Switchyard design system tokens (switchyard/desktop/DESIGN.md, desktop/src/ui.rs). Change a token here, never in a page. */
 
-@font-face { font-family: "Plus Jakarta Sans"; src: url("fonts/PlusJakartaSans-Regular.ttf"); font-weight: 400; }
-@font-face { font-family: "Plus Jakarta Sans"; src: url("fonts/PlusJakartaSans-Medium.ttf"); font-weight: 500; }
-@font-face { font-family: "Plus Jakarta Sans"; src: url("fonts/PlusJakartaSans-SemiBold.ttf"); font-weight: 600; }
+@font-face { font-family: "Fliege Mono"; src: url("fonts/FliegeMono-Regular.otf"); font-weight: 400; }
+@font-face { font-family: "Fliege Mono"; src: url("fonts/FliegeMono-Medium.otf"); font-weight: 500; }
+@font-face { font-family: "Fliege Mono"; src: url("fonts/FliegeMono-SemiBold.otf"); font-weight: 600; }
+@font-face { font-family: "Fliege Mono"; src: url("fonts/FliegeMono-Bold.otf"); font-weight: 700; }
 
 :root {
     color-scheme: light dark;
-    --canvas: #eef0f3;
-    --surface: #ffffff;
-    --border: #e4e6ea;
-    --text: #14161a;
-    --muted: #717784;
-    --primary: #1f7a4d;
-    --primary-soft: #e6f2ec;
-    --hover: #e6e8ec;
-    --neutral-soft: #f1f2f4;
-    --switch-off: #d1d5db;
-    --success-text: #15803d;
-    --danger-text: #c81e1e;
-    --danger-soft: #fdeeee;
-    --on-primary: #ffffff;
+    --canvas: #e9eaea;
+    --tile: #dcdddd;
+    --hover: #d3d4d4;
+    --border: #c4c5c5;
+    --border-strong: #858686;
+    --text: #191919;
+    --muted: #585959;
+    --faint: #6b6c6c;
+    --primary: #f52d48;
+    --on-primary: #191919;
+    --radius-tile: 28px;
+    --radius-key: 18px;
+    --radius-inner: 16px;
+    --font: "Fliege Mono", ui-monospace, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
     :root {
-        --canvas: #0d0f12;
-        --surface: #171a1f;
-        --border: #272b32;
-        --text: #e8eaed;
-        --muted: #9aa1ac;
-        --primary: #34a873;
-        --primary-soft: #132b1f;
-        --hover: #1e2228;
-        --neutral-soft: #1e2228;
-        --switch-off: #3b414a;
-        --success-text: #4ade80;
-        --danger-text: #f87171;
-        --danger-soft: #2e1517;
+        --canvas: #121212;
+        --tile: #1c1c1c;
+        --hover: #262626;
+        --border: #343535;
+        --border-strong: #858686;
+        --text: #e9eaea;
+        --muted: #9a9b9b;
+        --faint: #858686;
     }
 }
 
@@ -44,12 +40,12 @@
 
 [hidden] { display: none !important; }
 
-body { margin: 0; color: var(--text); font-family: "Plus Jakarta Sans", system-ui, sans-serif; }
+body { margin: 0; background: var(--canvas); color: var(--text); font-family: var(--font); }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
-button:disabled { opacity: 0.45; cursor: default; }
-:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+button:disabled { opacity: 0.4; cursor: default; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 .hint { margin: 0; color: var(--muted); }
 
@@ -57,18 +53,36 @@ button:disabled { opacity: 0.45; cursor: default; }
     display: inline-flex;
     align-items: center;
     height: 32px;
-    padding: 0 14px;
+    padding: 0 16px;
     border: 1px solid var(--primary);
-    border-radius: 999px;
+    border-radius: var(--radius-key);
     background: var(--primary);
     color: var(--on-primary);
-    font-weight: 500;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 12px;
 }
-.button:hover:not(:disabled) { opacity: 0.85; }
-.button.outline { border-color: var(--border); background: var(--surface); color: var(--text); }
+.button:hover:not(:disabled) { background: var(--text); border-color: var(--text); color: var(--canvas); }
+.button.outline { border-color: var(--text); background: none; color: var(--text); }
+.button.outline:hover:not(:disabled) { background: var(--text); color: var(--canvas); }
 
-.chip { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.chip.error { color: var(--danger-text); }
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.chip::before { content: ""; width: 8px; height: 8px; border: 1px solid currentColor; }
+.chip.ok { color: var(--text); }
+.chip.ok::before { background: var(--text); border-color: var(--text); }
+.chip.error { color: var(--primary); }
+.chip.error::before { background: var(--primary); border-color: var(--primary); }
 .chip:empty { display: none; }
 
-code { padding: 1px 5px; border-radius: 6px; background: var(--neutral-soft); font: 12px/1.5 ui-monospace, monospace; word-break: break-all; }
+code { padding: 1px 5px; border-radius: 4px; background: var(--tile); font-size: 0.92em; word-break: break-all; }
