@@ -19,6 +19,17 @@ test('encyclopedias, journals and record keepers are reference sources', () => {
     expect(sourceKind('https://www.guinnessworldrecords.com/world-records/largest-needlework')).toBe('reference');
 });
 
+test('university repositories and museums are reference sources', () => {
+    expect(sourceKind('https://rep.bntu.by/handle/data/114171')).toBe('reference');
+    expect(sourceKind('https://libeldoc.bsuir.by/bitstream/1/x.pdf')).toBe('reference');
+    expect(sourceKind('https://elib.bsu.by/handle/1')).toBe('reference');
+    expect(sourceKind('https://dspace.mit.example/handle/1')).toBe('reference');
+    expect(sourceKind('https://niasvizh.museum.by/')).toBe('reference');
+    expect(sourceKind('https://www.museums.by/muzei/nesvizhskiy-zamok/')).toBe('reference');
+    expect(sourceKind('https://www.britishmuseum.org/collection')).toBe('reference');
+    expect(sourceKind('https://museumshop.example/')).toBe('unrated');
+});
+
 test('wire services and major newsrooms are news', () => {
     expect(sourceKind('https://www.reuters.com/world/')).toBe('news');
     expect(sourceKind('https://apnews.com/article/x')).toBe('news');

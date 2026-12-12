@@ -32,6 +32,11 @@ function hostOf(url: string) {
     }
 }
 
+const REPOSITORY_LABELS = /^(rep|repository|repo|dspace|elib|libeldoc|eprints|scholar|digital)\./;
+function isMuseum(host: string) {
+    return host.split('.').slice(0, -1).some(label => /museums?$/.test(label));
+}
+
 function belongsTo(host: string, domains: string[]) {
     return domains.some(domain => host === domain || host.endsWith(`.${domain}`));
 }
@@ -40,7 +45,7 @@ export function sourceKind(url: string): SourceKind {
     const host = hostOf(url);
     if (!host) return 'unrated';
     if (OFFICIAL_SUFFIXES.some(pattern => pattern.test(host))) return 'official';
-    if (belongsTo(host, REFERENCE)) return 'reference';
+    if (belongsTo(host, REFERENCE) || REPOSITORY_LABELS.test(host) || isMuseum(host)) return 'reference';
     if (belongsTo(host, NEWS)) return 'news';
     if (belongsTo(host, USER_CONTENT) || /(^|\.)pinterest\.[a-z.]+$/.test(host)) return 'user content';
     return 'unrated';
