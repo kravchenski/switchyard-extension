@@ -1,4 +1,5 @@
 import { askUser } from '../tools/ask.ts';
+import { browserBatch } from '../tools/batch.ts';
 import { useSkill } from '../tools/skills.ts';
 import { createFile, uploadFile } from '../tools/files.ts';
 import { computer } from '../tools/computer.ts';
@@ -18,6 +19,7 @@ import { setPanelRunning, watchTabs } from './presence.ts';
 import { adoptActiveTab, resolveTab, sessionGroupId } from './session.ts';
 
 export const tools = new ToolRegistry().register(...TAB_TOOLS, computer, ...PAGE_TOOLS, formInput, uploadFile, createFile, askUser, useSkill);
+tools.register(browserBatch(tools));
 
 
 const pendingAnswers = new Map<string, (text: string) => void>();
