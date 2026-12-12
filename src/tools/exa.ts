@@ -1,4 +1,5 @@
 import { ToolError } from './registry.ts';
+import { PUBLIC_ONLY, type PublicRequestInit } from './http.ts';
 
 export const EXA_MCP_URL = 'https://mcp.exa.ai/mcp';
 const MAX_SNIPPET = 600;
@@ -13,7 +14,7 @@ export interface ExaResult {
 }
 
 export interface ExaOptions {
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    fetch: (input: RequestInfo | URL, init?: PublicRequestInit) => Promise<Response>;
     apiKey?: string;
     signal?: AbortSignal;
 }
@@ -34,6 +35,7 @@ function readMessage(body: string): RpcMessage {
 
 export async function callExa(tool: string, args: Record<string, unknown>, options: ExaOptions) {
     const response = await options.fetch(EXA_MCP_URL, {
+        ...PUBLIC_ONLY,
         method: 'POST',
         credentials: 'omit',
         headers: {

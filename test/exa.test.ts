@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { callExa, EXA_MCP_URL, parseExaPage, parseExaResults } from '../src/tools/exa.ts';
+import type { PublicRequestInit } from '../src/tools/http.ts';
 
 const SEARCH_TEXT = [
     'Title: Blog | Bun',
@@ -28,8 +29,8 @@ function sse(result: unknown) {
 }
 
 function recorder(response: Response) {
-    const sent: { url: string; init: RequestInit }[] = [];
-    const fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+    const sent: { url: string; init: PublicRequestInit }[] = [];
+    const fetch = async (url: RequestInfo | URL, init?: PublicRequestInit) => {
         sent.push({ url: String(url), init: init ?? {} });
         return response;
     };
@@ -85,6 +86,7 @@ test('calls an Exa tool over MCP without cookies and reads the streamed answer',
     expect(text).toBe('hello');
     expect(sent[0]!.url).toBe(EXA_MCP_URL);
     expect(sent[0]!.init.credentials).toBe('omit');
+    expect(sent[0]!.init.targetAddressSpace).toBe('public');
     expect(JSON.parse(String(sent[0]!.init.body))).toMatchObject({ method: 'tools/call', params: { name: 'web_search_exa', arguments: { query: 'bun' } } });
     expect(new Headers(sent[0]!.init.headers).get('x-api-key')).toBeNull();
 });

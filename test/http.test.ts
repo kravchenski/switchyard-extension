@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isIpAddress, isPrivateAddress, isPrivateIp, readText } from '../src/tools/http.ts';
+import { checksAddressSpace, isIpAddress, isPrivateAddress, isPrivateIp, readText, type PublicRequestInit } from '../src/tools/http.ts';
 
 describe('private addresses', () => {
     const privateHosts = [
@@ -102,5 +102,25 @@ describe('reading a body', () => {
         expect(await readText(new Response(meta, { headers: { 'content-type': 'text/html' } }))).toBe('<meta charset="iso-8859-1"><p>café');
         expect(await readText(new Response('café', { headers: { 'content-type': 'text/plain; charset=unknown-thing' } }))).toBe('café');
         expect(await readText(new Response('café'))).toBe('café');
+    });
+});
+
+describe('telling whether the browser checks address spaces', () => {
+    test('is true only when a request keeps the public address space it was given', () => {
+        class Checking {
+            targetAddressSpace?: string;
+            constructor(_url: string, init: PublicRequestInit) {
+                this.targetAddressSpace = init.targetAddressSpace;
+            }
+        }
+        class Refusing {
+            constructor() {
+                throw new TypeError('unknown option');
+            }
+        }
+
+        expect(checksAddressSpace(Checking)).toBe(true);
+        expect(checksAddressSpace(Request)).toBe(false);
+        expect(checksAddressSpace(Refusing)).toBe(false);
     });
 });

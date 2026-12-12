@@ -4,6 +4,20 @@ export const MAX_BODY_BYTES = 5 * 1024 * 1024;
 export const STOPPED = 'Stopped by the user';
 export const HTML_ACCEPT = 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.8,*/*;q=0.5';
 
+export type PublicRequestInit = RequestInit & { targetAddressSpace?: 'public' };
+export const PUBLIC_ONLY: PublicRequestInit = { targetAddressSpace: 'public' };
+
+type RequestMaker = new (url: string, init: PublicRequestInit) => object;
+
+export function checksAddressSpace(RequestType: RequestMaker) {
+    try {
+        const request = new RequestType('https://example.com/', PUBLIC_ONLY);
+        return 'targetAddressSpace' in request && request.targetAddressSpace === 'public';
+    } catch {
+        return false;
+    }
+}
+
 function abortable<T>(promise: Promise<T>, signal: AbortSignal) {
     let abort: () => void = () => undefined;
     const aborted = new Promise<never>((_, reject) => {

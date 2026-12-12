@@ -228,6 +228,39 @@ describe('web_fetch', () => {
     });
 });
 
+describe('web_fetch where Chrome checks the address it connects to', () => {
+    test('reads directly without any DNS lookup and lets Chrome connect only to public addresses', async () => {
+        WEB_IO.checksAddressSpace = true;
+        fake.pages = { 'https://one.example/': article('One') };
+
+        const [page] = await fetchPages(['https://one.example/a']);
+
+        expect(page.title).toBe('One');
+        expect(fake.lookups).toEqual([]);
+        expect(fake.requests.map(request => [request.url, request.targetAddressSpace])).toEqual([['https://one.example/a', 'public']]);
+    });
+
+    test('reads through Exa a page Chrome would not connect to because its name points to a local address', async () => {
+        WEB_IO.checksAddressSpace = true;
+        fake.pages = { 'https://rebind.example/': { fail: 'Failed to fetch' } };
+        WEB_IO.exa = async () => '# Public copy\nURL: https://rebind.example/\n\nThe public text.';
+
+        const [page] = await fetchPages(['https://rebind.example/']);
+
+        expect(page).toEqual({ url: 'https://rebind.example/', title: 'Public copy', text: 'The public text.', via: 'exa' });
+        expect(fake.lookups).toEqual([]);
+    });
+
+    test('still looks names up where Chrome does not check, and lets Chrome connect only to public addresses', async () => {
+        fake.pages = { 'https://one.example/': article('One') };
+
+        await fetchPages(['https://one.example/a']);
+
+        expect(fake.lookups).toEqual(['one.example']);
+        expect(fake.requests.map(request => request.targetAddressSpace)).toEqual(['public']);
+    });
+});
+
 describe('time limits and stopping', () => {
     test('asks Exa soon after a site stays silent instead of waiting the whole page time', async () => {
         WEB_TIMEOUTS.directMs = 20;

@@ -136,6 +136,7 @@ describe('web_search', () => {
         const [request] = fake.requests;
         expect(request!.method).toBe('GET');
         expect(request!.credentials).toBe('include');
+        expect(request!.targetAddressSpace).toBe('public');
         const url = new URL(request!.url);
         expect(url.searchParams.get('q')).toBe('tides site:example');
         expect(url.searchParams.get('tbs')).toBe('qdr:w');
