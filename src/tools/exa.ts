@@ -53,9 +53,12 @@ export async function callExa(tool: string, args: Record<string, unknown>, optio
     return text;
 }
 
-function field(block: string, name: string) {
-    const value = new RegExp(`^${name}: (.*)$`, 'm').exec(block)?.[1]?.trim();
-    return value && value !== 'N/A' ? value : undefined;
+const RESULT_SEPARATOR = '\n\n---\n\n';
+const RESULT_HEADER = /^Title: (.*)\nURL: (.*)\nPublished: (.*)\nAuthor: .*(?:\n|$)/;
+
+function known(value: string | undefined) {
+    const trimmed = value?.trim();
+    return trimmed && trimmed !== 'N/A' ? trimmed : undefined;
 }
 
 function webUrl(value: string | undefined) {
@@ -76,11 +79,12 @@ function snippetOf(block: string) {
 
 export function parseExaResults(text: string): ExaResult[] {
     const results: ExaResult[] = [];
-    for (const block of text.split(/^(?=Title: )/m)) {
-        const url = webUrl(field(block, 'URL'));
-        const title = field(block, 'Title');
+    for (const block of text.split(RESULT_SEPARATOR)) {
+        const header = RESULT_HEADER.exec(block);
+        const title = known(header?.[1]);
+        const url = webUrl(known(header?.[2]));
         if (!url || !title) continue;
-        const published = field(block, 'Published')?.slice(0, 10);
+        const published = known(header?.[3])?.slice(0, 10);
         results.push({ title, url: url.href, site: url.hostname.replace(/^www\./, ''), ...(published ? { published } : {}), snippet: snippetOf(block) });
     }
     return results;

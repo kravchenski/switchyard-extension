@@ -127,9 +127,12 @@ function recentEnough(published: string | undefined, recency: Recency | undefine
 
 async function searchExa(request: SearchRequest, stop: AbortSignal | undefined): Promise<ExaResult[]> {
     const query = request.site ? `${request.query} site:${request.site}` : request.query;
+    const numResults = Math.min(20, request.maxResults * 2);
     const text = await withDeadline(WEB_TIMEOUTS.searchMs, stop, 'Exa did not answer in time', signal =>
-        WEB_IO.exa('web_search_exa', { query, numResults: Math.min(20, request.maxResults * 2), objective: EXA_OBJECTIVE }, signal));
-    return parseExaResults(text).filter(result => fromSite(result.url, request.site) && recentEnough(result.published, request.recency));
+        WEB_IO.exa('web_search_exa', { query, numResults, objective: EXA_OBJECTIVE }, signal));
+    const results = parseExaResults(text);
+    if (results.length > numResults) throw new ToolError('Exa sent more results than were asked for');
+    return results.filter(result => fromSite(result.url, request.site) && recentEnough(result.published, request.recency));
 }
 
 async function answer(engine: EngineName, query: string, found: { url: string }[], maxResults: number, skipped: Skipped[]) {
