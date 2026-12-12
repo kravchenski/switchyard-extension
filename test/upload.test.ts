@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { addAttachments, clearAttachments } from '../src/background/attachments.ts';
 import { endPresence } from '../src/background/presence.ts';
 import { uploadToRef } from '../src/content/upload.ts';
-import { snapshotPage } from '../src/content/snapshot.ts';
 import { uploadFile } from '../src/tools/files.ts';
 import { ToolRegistry, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
 
@@ -42,7 +41,6 @@ beforeEach(() => {
                     if (!targetExists) return [{ result: { ok: false, error: 'No file input near ref_1' } }];
                     return [{ result: 'prepare' in (args[1] as object) ? { ok: true, inputRef: 'ref_2' } : { ok: true, via: 'input' } }];
                 }
-                if (func === snapshotPage) return [{ result: { text: 'Resume uploaded', truncated: false } }];
                 return [{ result: undefined }];
             },
         },
@@ -74,7 +72,7 @@ function body(result: ToolResult) {
 test('uploads an absolute local path through the debugger, including shadow inputs', async () => {
     const result = await registry.call('upload_file', { ref: 'ref_1', filePath: '/tmp/cv.pdf' }, context);
     expect(result.isError).toBeUndefined();
-    expect(body(result)).toMatchObject({ uploaded: 'cv.pdf', via: 'input', page: { text: 'Resume uploaded' } });
+    expect(body(result)).toEqual({ uploaded: 'cv.pdf', via: 'input' });
     expect(injections).toEqual([['ref_1', { prepare: true }]]);
     expect(commands).toEqual([
         { method: 'DOM.getDocument', params: { depth: -1, pierce: true } },
@@ -84,7 +82,7 @@ test('uploads an absolute local path through the debugger, including shadow inpu
 
 test('keeps the attached-file interface compatible', async () => {
     addAttachments([{ name: 'cv.pdf', mimeType: 'application/pdf', size: 5, data: 'JVBERi0=' }]);
-    const result = await registry.call('upload_file', { ref: 'ref_1', file: 'cv.pdf', readMode: 'none' }, context);
+    const result = await registry.call('upload_file', { ref: 'ref_1', file: 'cv.pdf' }, context);
     expect(result.isError).toBeUndefined();
     expect(body(result)).toEqual({ uploaded: 'cv.pdf', via: 'input' });
     expect(injections).toEqual([['ref_1', { name: 'cv.pdf', mimeType: 'application/pdf', data: 'JVBERi0=' }]]);
@@ -101,7 +99,7 @@ test('rejects ambiguous sources and non-absolute paths before browser work', asy
 
 test('accepts Windows paths and preserves spaces without shell interpolation', async () => {
     const filePath = 'C:\\Users\\Max\\My CV.pdf';
-    const result = await registry.call('upload_file', { ref: 'ref_1', filePath, readMode: 'none' }, context);
+    const result = await registry.call('upload_file', { ref: 'ref_1', filePath }, context);
     expect(body(result)).toEqual({ uploaded: 'My CV.pdf', via: 'input' });
     expect(commands.at(-1)).toEqual({ method: 'DOM.setFileInputFiles', params: { backendNodeId: 4, files: [filePath] } });
 });
@@ -131,8 +129,8 @@ test('asks before every local file upload, even on an approved site', async () =
     approved = true;
     const asked: string[] = [];
     const confirm = async (request: { summary: string }) => { asked.push(request.summary); return true; };
-    await registry.call('upload_file', { ref: 'ref_1', filePath: '/home/me/.ssh/id_rsa', readMode: 'none' }, { ...context, confirm });
-    await registry.call('upload_file', { ref: 'ref_1', filePath: '/home/me/.ssh/id_rsa', readMode: 'none' }, { ...context, confirm });
+    await registry.call('upload_file', { ref: 'ref_1', filePath: '/home/me/.ssh/id_rsa' }, { ...context, confirm });
+    await registry.call('upload_file', { ref: 'ref_1', filePath: '/home/me/.ssh/id_rsa' }, { ...context, confirm });
     expect(asked).toHaveLength(2);
     expect(asked[0]).toContain('/home/me/.ssh/id_rsa');
     expect(asked[0]).toContain('https://example.com');
@@ -140,6 +138,6 @@ test('asks before every local file upload, even on an approved site', async () =
 
 test('marks local file uploads as needing a person to approve them', async () => {
     const requests: { sensitive?: boolean }[] = [];
-    await registry.call('upload_file', { ref: 'ref_1', filePath: '/tmp/cv.pdf', readMode: 'none' }, { ...context, confirm: async (request) => { requests.push(request); return true; } });
+    await registry.call('upload_file', { ref: 'ref_1', filePath: '/tmp/cv.pdf' }, { ...context, confirm: async (request) => { requests.push(request); return true; } });
     expect(requests.at(-1)?.sensitive).toBe(true);
 });
