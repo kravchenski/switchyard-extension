@@ -126,3 +126,20 @@ test('reports a target removed between preparing and setting files', async () =>
     expect(result.isError).toBe(true);
     expect(commands.map(command => command.method)).toEqual(['DOM.getDocument']);
 });
+
+test('asks before every local file upload, even on an approved site', async () => {
+    approved = true;
+    const asked: string[] = [];
+    const confirm = async (request: { summary: string }) => { asked.push(request.summary); return true; };
+    await registry.call('upload_file', { ref: 'ref_1', filePath: '/home/me/.ssh/id_rsa', readMode: 'none' }, { ...context, confirm });
+    await registry.call('upload_file', { ref: 'ref_1', filePath: '/home/me/.ssh/id_rsa', readMode: 'none' }, { ...context, confirm });
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toContain('/home/me/.ssh/id_rsa');
+    expect(asked[0]).toContain('https://example.com');
+});
+
+test('marks local file uploads as needing a person to approve them', async () => {
+    const requests: { sensitive?: boolean }[] = [];
+    await registry.call('upload_file', { ref: 'ref_1', filePath: '/tmp/cv.pdf', readMode: 'none' }, { ...context, confirm: async (request) => { requests.push(request); return true; } });
+    expect(requests.at(-1)?.sensitive).toBe(true);
+});
