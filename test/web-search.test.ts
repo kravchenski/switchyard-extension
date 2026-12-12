@@ -157,6 +157,17 @@ test('waits for the reused tab to reach the new search url instead of reading th
     expect(second.results.map((result: { title: string }) => result.title)).toEqual(['currents']);
 });
 
+test('ignores the previous results page rewriting its own url while the next search loads', async () => {
+    const results = (name: string) => `<div id="rso"><div class="g"><a href="https://${name}.example/"><h3>${name}</h3></a></div></div>`;
+    fake.pages = { 'https://www.google.com/search?q=tides': results('tides'), 'https://www.google.com/search?q=currents': results('currents') };
+    await registry.call('web_search', { query: 'tides' }, context());
+    fake.oldPageRewritesUrl = true;
+
+    const second = body(await registry.call('web_search', { query: 'currents' }, context()));
+
+    expect(second.results.map((result: { title: string }) => result.title)).toEqual(['currents']);
+});
+
 test('reads whatever the search page shows once the load timeout passes', async () => {
     WEB_TIMEOUTS.loadMs = 20;
     fake.neverLoading = ['https://www.google.com/'];

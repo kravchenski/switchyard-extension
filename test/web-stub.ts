@@ -32,6 +32,7 @@ interface FakeBrowser {
     neverLoading: string[];
     hangingReads: string[];
     staleCompleteOnUpdate: boolean;
+    oldPageRewritesUrl: boolean;
     onRead?: (url: string) => void;
     openMax: number;
 }
@@ -39,7 +40,7 @@ interface FakeBrowser {
 function freshBrowser(): FakeBrowser {
     return {
         tabs: new Map(), pages: {}, created: [], updated: [], removed: [], grouped: [], injected: [], confirms: [], approve: true, openMax: 0,
-        closedWhileLoading: [], neverLoading: [], hangingReads: [], staleCompleteOnUpdate: false, onRead: undefined,
+        closedWhileLoading: [], neverLoading: [], hangingReads: [], staleCompleteOnUpdate: false, oldPageRewritesUrl: false, onRead: undefined,
     };
 }
 
@@ -126,6 +127,17 @@ export function installFakeBrowser() {
                     const tab = fake.tabs.get(tabId);
                     if (!tab) throw new Error(`No tab with id: ${tabId}`);
                     fake.updated.push({ tabId, url });
+                    if (fake.oldPageRewritesUrl) {
+                        setTimeout(() => {
+                            tab.url = `${tab.url}&rdr=1`;
+                            onUpdated.emit(tab.id, { status: 'complete' }, tab);
+                        }, 0);
+                        setTimeout(() => {
+                            tab.url = url;
+                            load(tab);
+                        }, 3);
+                        return { ...tab };
+                    }
                     if (fake.staleCompleteOnUpdate) {
                         setTimeout(() => onUpdated.emit(tab.id, { status: 'complete' }, tab), 0);
                         setTimeout(() => {

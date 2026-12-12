@@ -133,9 +133,11 @@ function untilStopped<T>(promise: Promise<T>, signal: AbortSignal | undefined) {
     return Promise.race([promise, stop]).finally(() => signal.removeEventListener('abort', abort));
 }
 
-function sameUrl(a: string | undefined, b: string) {
+function reachedSearch(current: string | undefined, requested: string) {
     try {
-        return !!a && new URL(a).href === new URL(b).href;
+        const [now, wanted] = [new URL(current ?? ''), new URL(requested)];
+        if (now.host !== wanted.host || now.pathname !== wanted.pathname) return true;
+        return now.searchParams.get('q') === wanted.searchParams.get('q');
     } catch {
         return false;
     }
@@ -150,8 +152,7 @@ async function openSearchTab(url: string) {
     const existing = stored && await chrome.tabs.get(stored.tabId).catch(() => undefined);
     const groupId = await sessionGroupId();
     if (existing?.id !== undefined && groupId !== undefined && existing.groupId === groupId) {
-        const previous = existing.url;
-        return loadInTab(() => chrome.tabs.update(existing.id!, { url }), { accept: tab => sameUrl(tab.url, url) || tab.url !== previous });
+        return loadInTab(() => chrome.tabs.update(existing.id!, { url }), { accept: tab => !tab.pendingUrl && reachedSearch(tab.url, url) });
     }
     if (existing?.id !== undefined) await chrome.tabs.remove(existing.id).catch(() => undefined);
     return loadInTab(async () => {
