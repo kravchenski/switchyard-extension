@@ -273,7 +273,11 @@ export async function snapshotPage(options: SnapshotOptions): Promise<Snapshot> 
             const container = element.parentElement?.closest(CONTAINERS);
             const heading = container?.querySelector('h1, h2, h3, h4, h5, h6, legend, [role="heading"], caption');
             const previous = element.previousElementSibling;
-            return joined(previous && !isInteractive(previous, roleOf(previous)) ? clean(previous.textContent, 60) : '', clean(heading?.textContent, 100));
+            const parts = [
+                previous && previous !== heading && !isInteractive(previous, roleOf(previous)) ? clean(previous.textContent, 60) : '',
+                heading && heading !== element ? clean(heading.textContent, 100) : '',
+            ];
+            return joined(...new Set(parts));
         };
         const describedBy = (element: Element) => (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
             .map(id => document.getElementById(id)?.textContent ?? '').join(' ');
