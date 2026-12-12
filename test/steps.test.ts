@@ -13,3 +13,15 @@ test('titles a group of steps by what they did', () => {
     expect(stepsTitle(['navigate', 'navigate'])).toBe('Navigate · 2 steps');
     expect(stepsTitle(['navigate', 'click', 'type', 'click'])).toBe('Navigate, click, type · 4 steps');
 });
+
+test('web steps read like a web search', () => {
+    expect(stepLabel('web_search', '{"query":"tide tables lisbon","max_results":5}')).toBe('Searched the web  tide tables lisbon');
+    expect(stepLabel('web_fetch', '{"urls":["https://www.ipma.pt/en/maritima/mares/"]}')).toBe('Read  ipma.pt');
+    expect(stepLabel('web_fetch', '{"urls":["https://a.example/","https://b.example/","https://c.example/"]}')).toBe('Read  3 pages');
+    expect(stepLabel('web_fetch', '{}')).toBe('Read');
+});
+
+test('a group of only web steps is titled as a web search', () => {
+    expect(stepsTitle(['web_search', 'web_fetch', 'web_search'])).toBe('Searched the web · 3 steps');
+    expect(stepsTitle(['web_search', 'click'])).toBe('Web search, click · 2 steps');
+});
