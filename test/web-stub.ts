@@ -19,6 +19,7 @@ export interface FakeResponse {
     type?: string;
     status?: number;
     finalUrl?: string;
+    redirectTo?: string;
     hang?: boolean;
     fail?: string;
 }
@@ -28,6 +29,7 @@ export interface SentRequest {
     method: string;
     body: string;
     credentials?: RequestCredentials;
+    redirect?: RequestRedirect;
 }
 
 interface FakeBrowser {
@@ -59,7 +61,7 @@ function responseFor(url: string): FakeResponse {
 
 async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     const url = String(input);
-    fake.requests.push({ url, method: init.method ?? 'GET', body: init.body ? String(init.body) : '', credentials: init.credentials });
+    fake.requests.push({ url, method: init.method ?? 'GET', body: init.body ? String(init.body) : '', credentials: init.credentials, redirect: init.redirect });
     fake.onFetch?.(url);
     const page = responseFor(url);
     if (page.hang) return new Promise<Response>(() => undefined);
@@ -68,8 +70,19 @@ async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     await new Promise(resolve => setTimeout(resolve, 2));
     fake.inFlight -= 1;
     if (page.fail) throw new TypeError(page.fail);
+    if (page.redirectTo && init.redirect === 'manual') return opaqueRedirect(url);
+    if (page.redirectTo) return fakeFetch(page.redirectTo, init);
     const response = new Response(page.body ?? '', { status: page.status ?? 200, headers: { 'content-type': page.type ?? 'text/html; charset=utf-8' } });
     Object.defineProperty(response, 'url', { value: page.finalUrl ?? url });
+    return response;
+}
+
+function opaqueRedirect(url: string) {
+    const response = new Response(null, { status: 200 });
+    Object.defineProperty(response, 'type', { value: 'opaqueredirect' });
+    Object.defineProperty(response, 'status', { value: 0 });
+    Object.defineProperty(response, 'ok', { value: false });
+    Object.defineProperty(response, 'url', { value: url });
     return response;
 }
 
