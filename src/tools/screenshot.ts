@@ -1,6 +1,6 @@
 import { cdp } from '../background/debugger.ts';
 import { withoutOverlay } from '../background/presence.ts';
-import type { WorkTab } from '../background/session.ts';
+import { currentTab, type SiteGrant } from '../background/permissions.ts';
 import type { Point } from './input.ts';
 import { viewportSize } from './input.ts';
 import { json, ToolError, type ToolResult } from './registry.ts';
@@ -27,10 +27,12 @@ export async function toViewport(tabId: number, [x, y]: [number, number]): Promi
     return { x: Math.round(x / scale), y: Math.round(y / scale) };
 }
 
-async function capture(tab: WorkTab) {
+async function capture(grant: SiteGrant) {
+    const tab = await currentTab(grant);
     if (!tab.active) await chrome.tabs.update(tab.id, { active: true });
     const viewport = await viewportSize(tab);
     const shot = await withoutOverlay(tab, () => cdp<{ data: string }>(tab.id, 'Page.captureScreenshot', { format: 'png' }));
+    await currentTab(grant);
     const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot.data}`)).blob());
     return { viewport, bitmap };
 }
@@ -52,27 +54,27 @@ function withImage(info: Record<string, unknown>, data: string): ToolResult {
     return { content: [...json(info).content, { type: 'image', data, mimeType: 'image/jpeg' }] };
 }
 
-export async function screenshot(tab: WorkTab) {
-    const { viewport, bitmap } = await capture(tab);
+export async function screenshot(grant: SiteGrant) {
+    const { viewport, bitmap } = await capture(grant);
     const image = await encode(bitmap, [0, 0, bitmap.width, bitmap.height], fit(viewport.width, viewport.height));
     const scale = image.width / viewport.width;
-    await chrome.storage.session.set({ [SCALES_KEY]: { ...await scales(), [tab.id]: scale } });
+    await chrome.storage.session.set({ [SCALES_KEY]: { ...await scales(), [grant.tabId]: scale } });
     return withImage({
-        tabId: tab.id,
-        url: tab.url,
+        tabId: grant.tabId,
+        url: (await currentTab(grant)).url,
         viewport,
         image: { width: image.width, height: image.height },
         note: scale === 1 ? 'Image pixels are viewport CSS pixels.' : 'Give computer coordinates in this image\'s pixels; they are scaled to the viewport for you.',
     }, image.data);
 }
 
-export async function zoom(tab: WorkTab, region: [number, number, number, number]) {
-    const start = await toViewport(tab.id, [region[0], region[1]]);
-    const end = await toViewport(tab.id, [region[2], region[3]]);
+export async function zoom(grant: SiteGrant, region: [number, number, number, number]) {
+    const start = await toViewport(grant.tabId, [region[0], region[1]]);
+    const end = await toViewport(grant.tabId, [region[2], region[3]]);
     if (end.x <= start.x || end.y <= start.y) throw new ToolError('region must be [x0, y0, x1, y1] with x1 > x0 and y1 > y0');
-    const { viewport, bitmap } = await capture(tab);
+    const { viewport, bitmap } = await capture(grant);
     const ratio = bitmap.width / viewport.width;
     const source: [number, number, number, number] = [start.x * ratio, start.y * ratio, (end.x - start.x) * ratio, (end.y - start.y) * ratio];
     const image = await encode(bitmap, source, fit(source[2], source[3]));
-    return withImage({ tabId: tab.id, region: [start.x, start.y, end.x, end.y], image: { width: image.width, height: image.height } }, image.data);
+    return withImage({ tabId: grant.tabId, region: [start.x, start.y, end.x, end.y], image: { width: image.width, height: image.height } }, image.data);
 }

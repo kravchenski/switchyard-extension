@@ -1,5 +1,5 @@
-import { addTab, commandsOf, fake, resetChrome } from './fake-chrome.ts';
-import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { addTab, commandsOf, fake, pageNavigates, resetChrome } from './fake-chrome.ts';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
 import { locateRef, snapshotPage } from '../src/content/snapshot.ts';
 import { computer } from '../src/tools/computer.ts';
@@ -263,4 +263,56 @@ test('wait pauses for up to 10 seconds', async () => {
 
 test('unknown actions are rejected', async () => {
     expect((await registry.call('computer', { tabId: tab.id, action: 'javascript' }, context)).isError).toBe(true);
+});
+
+describe('input stays on the site that was approved', () => {
+    const movingContext: ToolContext = { source: 'panel', confirm: async () => { pageNavigates(tab.id, 'https://mail.example/inbox'); return true; } };
+
+    beforeEach(() => {
+        fake.local.settings = { askBeforeActing: true };
+    });
+
+    test.each([
+        { action: 'left_click', coordinate: [40, 60] },
+        { action: 'left_click', ref: 'ref_5' },
+        { action: 'hover', coordinate: [40, 60] },
+        { action: 'scroll', scroll_direction: 'down' },
+        { action: 'left_click_drag', start_coordinate: [1, 1], coordinate: [9, 9] },
+        { action: 'type', text: 'hello' },
+        { action: 'key', text: 'Enter' },
+        { action: 'screenshot' },
+        { action: 'zoom', region: [0, 0, 10, 10] },
+    ])('$action sends nothing when the page moves to another site while the user approves', async (args) => {
+        const result = await registry.call('computer', { tabId: tab.id, ...args }, movingContext);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain('https://shop.example');
+        expect(fake.commands.filter(command => command.method.startsWith('Input.') || command.method === 'Page.captureScreenshot')).toEqual([]);
+        expect(fake.injections.filter(injection => injection.func === locateRef)).toEqual([]);
+    });
+
+    test('key with repeat stops when a press takes the page to another site', async () => {
+        fake.local.settings = { askBeforeActing: false };
+        fake.command = (method, params) => {
+            if (method === 'Input.dispatchKeyEvent' && params?.type === 'keyUp') pageNavigates(tab.id, 'https://mail.example/inbox');
+            return {};
+        };
+        const result = await registry.call('computer', { tabId: tab.id, action: 'key', text: 'Tab', repeat: 5 }, context);
+        expect(result.isError).toBe(true);
+        expect(commandsOf('Input.dispatchKeyEvent').filter(params => params!.type === 'keyUp')).toHaveLength(1);
+    });
+
+    test('a screenshot taken while the page moves to another site is dropped', async () => {
+        fake.local.settings = { askBeforeActing: false };
+        fake.command = (method) => {
+            if (method === 'Page.getLayoutMetrics') return { cssLayoutViewport: { clientWidth: viewport.width, clientHeight: viewport.height } };
+            if (method === 'Page.captureScreenshot') {
+                pageNavigates(tab.id, 'https://mail.example/inbox');
+                return { data: btoa('png') };
+            }
+            return {};
+        };
+        const result = await registry.call('computer', { tabId: tab.id, action: 'screenshot' }, context);
+        expect(result.isError).toBe(true);
+        expect(result.content.some(part => part.type === 'image')).toBe(false);
+    });
 });

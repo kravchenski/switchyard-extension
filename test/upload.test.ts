@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { addAttachments, clearAttachments } from '../src/background/attachments.ts';
 import { endPresence } from '../src/background/presence.ts';
+import { pageAddress } from '../src/background/scripting.ts';
 import { uploadToRef } from '../src/content/upload.ts';
 import { uploadFile } from '../src/tools/files.ts';
 import { ToolRegistry, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
@@ -36,6 +37,7 @@ beforeEach(() => {
         },
         scripting: {
             executeScript: async ({ func, args }: { func: unknown; args: unknown[] }) => {
+                if (func === pageAddress) return [{ result: tab.url }];
                 if (func === uploadToRef) {
                     injections.push(args);
                     if (!targetExists) return [{ result: { ok: false, error: 'No file input near ref_1' } }];

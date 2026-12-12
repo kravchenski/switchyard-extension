@@ -1,12 +1,18 @@
 import { ToolError, type Confirmation, type ConfirmRequest, type ToolContext } from '../tools/registry.ts';
 import { loadSettings } from '../shared/settings.ts';
-import { isScriptable, originOf } from './session.ts';
+import { isScriptable, originOf, type WorkTab } from './session.ts';
 
 const STORAGE_KEY = 'approvedOrigins';
 const NOT_APPROVED = 'not approved yet; reading it will ask';
 const NOT_WEB = 'not an http or https page; Switchyard does not read it';
 
 export type TabView = { title?: string; url?: string } | { origin?: string; note: string };
+
+/** The site one tool call was allowed to read or act on, in one tab. */
+export interface SiteGrant {
+    tabId: number;
+    origin: string;
+}
 
 async function approvedOrigins() {
     const stored = await chrome.storage.session.get(STORAGE_KEY);
@@ -35,12 +41,31 @@ export async function confirmForBridge(request: ConfirmRequest, state: { panelOp
     throw new ToolError(`${request.summary}: needs approval. Ask the user to open the Switchyard side panel in Chrome, or to allow agents to act without asking in the extension settings.`);
 }
 
-export function ensureSiteAllowed(tab: chrome.tabs.Tab, tool: string, summary: string, context: ToolContext) {
-    return ensureUrlAllowed(tab.url, tool, summary, context);
+export async function ensureSiteAllowed(tab: WorkTab, tool: string, summary: string, context: ToolContext): Promise<SiteGrant> {
+    await ensureUrlAllowed(tab.url, tool, summary, context);
+    const grant = { tabId: tab.id, origin: webOrigin(tab.url) };
+    await currentTab(grant);
+    return grant;
 }
 
-export function ensureReadAllowed(tab: chrome.tabs.Tab, tool: string, context: ToolContext) {
+export function ensureReadAllowed(tab: WorkTab, tool: string, context: ToolContext) {
     return ensureSiteAllowed(tab, tool, 'Read the page', context);
+}
+
+function leftSite(grant: SiteGrant, url: string | undefined) {
+    return new ToolError(`Tab ${grant.tabId} is no longer on ${grant.origin} (it is now on ${siteOf(url) ?? 'another page'}). Switchyard stopped and did nothing there; check the tab with tabs_context before acting again.`);
+}
+
+/** Re-reads the tab right before it is read or acted on and fails unless it is still on the granted site. */
+export async function currentTab(grant: SiteGrant): Promise<WorkTab> {
+    const tab = await chrome.tabs.get(grant.tabId).catch(() => undefined);
+    if (!tab) throw new ToolError(`Tab ${grant.tabId} was closed`);
+    ensureOnSite(grant, tab.url);
+    return tab as WorkTab;
+}
+
+export function ensureOnSite(grant: SiteGrant, url: string | undefined) {
+    if (originOf(url) !== grant.origin) throw leftSite(grant, url);
 }
 
 /** Asks once per browser session before the agent reads, acts on or opens a site. */

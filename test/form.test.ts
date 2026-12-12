@@ -1,4 +1,4 @@
-import { addTab, fake, resetChrome } from './fake-chrome.ts';
+import { addTab, fake, pageNavigates, resetChrome } from './fake-chrome.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
 import { setFormValue } from '../src/content/form.ts';
@@ -87,4 +87,12 @@ test('a site allowed automatically for a coding agent is not saved as approved b
     expect(fake.session.approvedOrigins ?? []).toEqual([]);
     await registry.call('form_input', { tabId: tab.id, ref: 'ref_3', value: 'Spain' }, context);
     expect(asked.map(request => request.origin)).toEqual(['https://forms.example']);
+});
+
+test('changes nothing when the page moves to another site while the user approves', async () => {
+    fake.local.settings = { askBeforeActing: true };
+    const moving: ToolContext = { source: 'panel', confirm: async () => { pageNavigates(tab.id, 'https://mail.example/inbox'); return true; } };
+    const result = await registry.call('form_input', { tabId: tab.id, ref: 'ref_3', value: 'Portugal' }, moving);
+    expect(result.isError).toBe(true);
+    expect(formCalls()).toEqual([]);
 });

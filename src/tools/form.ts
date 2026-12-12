@@ -21,8 +21,8 @@ export const formInput: Tool = {
         const ref = args.ref as string;
         const value = args.value as string | boolean | number;
         const tab = await workTab(args.tabId as number, context);
-        await ensureSiteAllowed(tab, 'form_input', `Set ${ref} to "${String(value).slice(0, 40)}"`, context);
-        const result = await runInTab(tab, setFormValue, ref, value);
+        const grant = await ensureSiteAllowed(tab, 'form_input', `Set ${ref} to "${String(value).slice(0, 40)}"`, context);
+        const result = await runInTab(grant, setFormValue, ref, value);
         if (!result.ok) throw new ToolError(result.error ?? `Could not set ${ref}`);
         return text(`${result.description} in ${ref}`);
     },

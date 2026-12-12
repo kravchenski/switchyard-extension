@@ -1,4 +1,4 @@
-import { ensureSiteAllowed, webOrigin } from '../background/permissions.ts';
+import { ensureSiteAllowed, webOrigin, type SiteGrant } from '../background/permissions.ts';
 import { workTab, type WorkTab } from '../background/session.ts';
 import { clickAt, dragBetween, hoverAt, insertText, locate, pressKeys, settle, viewportSize, wheelAt, type Point } from './input.ts';
 import { isZoomShortcut, parseKeySequence, parseModifiers } from './keys.ts';
@@ -40,13 +40,13 @@ function modifiersOf(args: Args) {
     }
 }
 
-async function target(tab: WorkTab, args: Args): Promise<{ point: Point; label: string }> {
+async function target(grant: SiteGrant, args: Args): Promise<{ point: Point; label: string }> {
     if (typeof args.ref === 'string') {
-        const found = await locate(tab, args.ref);
+        const found = await locate(grant, args.ref);
         return { point: found, label: `${args.ref} (${found.tag || 'element'})` };
     }
     if (args.coordinate !== undefined) {
-        const point = await toViewport(tab.id, pair(args.coordinate, 'coordinate'));
+        const point = await toViewport(grant.tabId, pair(args.coordinate, 'coordinate'));
         return { point, label: `(${point.x}, ${point.y})` };
     }
     throw new ToolError(`${args.action} needs coordinate or ref`);
@@ -55,9 +55,9 @@ async function target(tab: WorkTab, args: Args): Promise<{ point: Point; label: 
 function click(button: 'left' | 'right', count: number, verb: string): Handler {
     return async (tab, args, context) => {
         const modifiers = modifiersOf(args);
-        await ensureSiteAllowed(tab, 'computer', `${verb} ${typeof args.ref === 'string' ? args.ref : 'at a point'}`, context);
-        const { point, label } = await target(tab, args);
-        await clickAt(tab, point, button, count, modifiers);
+        const grant = await ensureSiteAllowed(tab, 'computer', `${verb} ${typeof args.ref === 'string' ? args.ref : 'at a point'}`, context);
+        const { point, label } = await target(grant, args);
+        await clickAt(grant, point, button, count, modifiers);
         await settle(tab);
         return text(`${verb}ed ${label}`);
     };
@@ -80,8 +80,8 @@ const HANDLERS: Record<Action, Handler> = {
     triple_click: click('left', 3, 'Triple-click'),
     async type(tab, args, context) {
         const value = required(args, 'text');
-        await ensureSiteAllowed(tab, 'computer', `Type "${value.slice(0, 40)}"`, context);
-        await insertText(tab, value);
+        const grant = await ensureSiteAllowed(tab, 'computer', `Type "${value.slice(0, 40)}"`, context);
+        await insertText(grant, value);
         return text(`Typed ${value.length} characters`);
     },
     async key(tab, args, context) {
@@ -93,52 +93,50 @@ const HANDLERS: Record<Action, Handler> = {
             throw new ToolError((error as Error).message);
         }
         if (presses.some(isZoomShortcut)) throw new ToolError('Page zoom shortcuts are not allowed; they would break screenshot coordinates');
-        await ensureSiteAllowed(tab, 'computer', `Press ${keys}`, context);
+        const grant = await ensureSiteAllowed(tab, 'computer', `Press ${keys}`, context);
         const repeat = (args.repeat as number | undefined) ?? 1;
-        for (let round = 0; round < repeat; round++) await pressKeys(tab, presses);
+        await pressKeys(grant, presses, repeat);
         await settle(tab);
         return text(`Pressed ${keys}${repeat > 1 ? ` ${repeat} times` : ''}`);
     },
     async scroll(tab, args, context) {
         const direction = args.scroll_direction as keyof typeof SCROLL_DELTAS | undefined;
         if (!direction) throw new ToolError('scroll needs scroll_direction');
-        await ensureSiteAllowed(tab, 'computer', `Scroll ${direction}`, context);
+        const grant = await ensureSiteAllowed(tab, 'computer', `Scroll ${direction}`, context);
         const point = args.coordinate !== undefined || args.ref !== undefined
-            ? (await target(tab, args)).point
+            ? (await target(grant, args)).point
             : await viewportSize(tab).then(size => ({ x: size.width / 2, y: size.height / 2 }));
         const ticks = (args.scroll_amount as number | undefined) ?? 3;
         const [unitX, unitY] = SCROLL_DELTAS[direction];
-        await wheelAt(tab, point, unitX * ticks * SCROLL_TICK_PX, unitY * ticks * SCROLL_TICK_PX, modifiersOf(args));
+        await wheelAt(grant, point, unitX * ticks * SCROLL_TICK_PX, unitY * ticks * SCROLL_TICK_PX, modifiersOf(args));
         return text(`Scrolled ${direction} by ${ticks}`);
     },
     async scroll_to(tab, args, context) {
         const ref = required(args, 'ref');
-        await ensureSiteAllowed(tab, 'computer', `Scroll ${ref} into view`, context);
-        await locate(tab, ref);
+        const grant = await ensureSiteAllowed(tab, 'computer', `Scroll ${ref} into view`, context);
+        await locate(grant, ref);
         return text(`Scrolled ${ref} into view`);
     },
     async hover(tab, args, context) {
-        await ensureSiteAllowed(tab, 'computer', 'Move the mouse over the page', context);
-        const { point, label } = await target(tab, args);
-        await hoverAt(tab, point);
+        const grant = await ensureSiteAllowed(tab, 'computer', 'Move the mouse over the page', context);
+        const { point, label } = await target(grant, args);
+        await hoverAt(grant, point);
         return text(`Hovering over ${label}`);
     },
     async left_click_drag(tab, args, context) {
         const from = await toViewport(tab.id, pair(args.start_coordinate, 'start_coordinate'));
         const to = await toViewport(tab.id, pair(args.coordinate, 'coordinate'));
-        await ensureSiteAllowed(tab, 'computer', `Drag from (${from.x}, ${from.y}) to (${to.x}, ${to.y})`, context);
-        await dragBetween(tab, from, to, modifiersOf(args));
+        const grant = await ensureSiteAllowed(tab, 'computer', `Drag from (${from.x}, ${from.y}) to (${to.x}, ${to.y})`, context);
+        await dragBetween(grant, from, to, modifiersOf(args));
         return text(`Dragged from (${from.x}, ${from.y}) to (${to.x}, ${to.y})`);
     },
     async screenshot(tab, _args, context) {
-        await ensureSiteAllowed(tab, 'computer', 'Take a screenshot', context);
-        return screenshot(tab);
+        return screenshot(await ensureSiteAllowed(tab, 'computer', 'Take a screenshot', context));
     },
     async zoom(tab, args, context) {
         const region = args.region;
         if (!Array.isArray(region) || region.length !== 4 || !region.every(item => typeof item === 'number')) throw new ToolError('zoom needs region [x0, y0, x1, y1]');
-        await ensureSiteAllowed(tab, 'computer', 'Take a zoomed screenshot', context);
-        return zoom(tab, region as [number, number, number, number]);
+        return zoom(await ensureSiteAllowed(tab, 'computer', 'Take a zoomed screenshot', context), region as [number, number, number, number]);
     },
     async wait(_tab, args, context) {
         const seconds = (args.duration as number | undefined) ?? 1;

@@ -2,8 +2,8 @@ import { locateRef, snapshotPage, type ElementTarget } from '../content/snapshot
 import { cdp } from '../background/debugger.ts';
 import { runInTab } from '../background/scripting.ts';
 import { pointAt } from '../background/presence.ts';
-import { waitForLoad, type WorkTab } from '../background/session.ts';
-import { isApproved } from '../background/permissions.ts';
+import { originOf, waitForLoad, type WorkTab } from '../background/session.ts';
+import { currentTab, type SiteGrant } from '../background/permissions.ts';
 import type { KeyPress } from './keys.ts';
 import { ToolError } from './registry.ts';
 
@@ -15,20 +15,20 @@ export interface Point {
 const DRAG_STEPS = 8;
 
 /** A short outline attached to stale-ref errors so the model can retry without a wasted read_page. */
-async function freshRefs(tab: WorkTab) {
+async function freshRefs(grant: SiteGrant) {
     try {
-        const snapshot = await runInTab(tab, snapshotPage, { mode: 'interactive', maxChars: 4000 });
-        if (!(await isApproved(snapshot.url))) return '';
+        const snapshot = await runInTab(grant, snapshotPage, { mode: 'interactive', maxChars: 4000 });
+        if (originOf(snapshot.url) !== grant.origin) return '';
         return `\nCurrent page is "${snapshot.title}" (${snapshot.url}). Fresh refs:\n${snapshot.text}`;
     } catch {
         return '';
     }
 }
 
-export async function locate(tab: WorkTab, ref: string): Promise<ElementTarget> {
-    const found = await runInTab(tab, locateRef, ref);
+export async function locate(grant: SiteGrant, ref: string): Promise<ElementTarget> {
+    const found = await runInTab(grant, locateRef, ref);
     if (!found) {
-        const outline = await freshRefs(tab);
+        const outline = await freshRefs(grant);
         throw new ToolError(`No element ${ref} on the page (it was removed or the page changed); ${outline ? `use the refs below instead of calling read_page again.${outline}` : 'call find or read_page to get a current ref.'}`);
     }
     if (found.offscreen) throw new ToolError(`${ref} could not be scrolled into view (it is at ${found.x}, ${found.y}); try another element or take a screenshot`);
@@ -50,7 +50,8 @@ async function mouse(tab: WorkTab, type: string, point: Point, extra: Record<str
     await cdp(tab.id, 'Input.dispatchMouseEvent', { type, x: point.x, y: point.y, ...extra });
 }
 
-export async function clickAt(tab: WorkTab, point: Point, button: 'left' | 'right', clickCount: number, modifiers: number) {
+export async function clickAt(grant: SiteGrant, point: Point, button: 'left' | 'right', clickCount: number, modifiers: number) {
+    const tab = await currentTab(grant);
     await pointAt(tab, point, true);
     await mouse(tab, 'mouseMoved', point, { modifiers });
     for (let count = 1; count <= clickCount; count++) {
@@ -59,12 +60,14 @@ export async function clickAt(tab: WorkTab, point: Point, button: 'left' | 'righ
     }
 }
 
-export async function hoverAt(tab: WorkTab, point: Point) {
+export async function hoverAt(grant: SiteGrant, point: Point) {
+    const tab = await currentTab(grant);
     await pointAt(tab, point, false);
     await mouse(tab, 'mouseMoved', point);
 }
 
-export async function dragBetween(tab: WorkTab, from: Point, to: Point, modifiers: number) {
+export async function dragBetween(grant: SiteGrant, from: Point, to: Point, modifiers: number) {
+    const tab = await currentTab(grant);
     await pointAt(tab, from, false);
     await mouse(tab, 'mouseMoved', from, { modifiers });
     await mouse(tab, 'mousePressed', from, { button: 'left', clickCount: 1, buttons: 1, modifiers });
@@ -72,22 +75,29 @@ export async function dragBetween(tab: WorkTab, from: Point, to: Point, modifier
         const point = { x: from.x + (to.x - from.x) * step / DRAG_STEPS, y: from.y + (to.y - from.y) * step / DRAG_STEPS };
         await mouse(tab, 'mouseMoved', point, { button: 'left', buttons: 1, modifiers });
     }
+    await currentTab(grant);
     await pointAt(tab, to, true);
     await mouse(tab, 'mouseReleased', to, { button: 'left', clickCount: 1, modifiers });
 }
 
-export async function wheelAt(tab: WorkTab, point: Point, deltaX: number, deltaY: number, modifiers: number) {
+export async function wheelAt(grant: SiteGrant, point: Point, deltaX: number, deltaY: number, modifiers: number) {
+    const tab = await currentTab(grant);
     await mouse(tab, 'mouseWheel', point, { deltaX, deltaY, modifiers });
 }
 
-export async function insertText(tab: WorkTab, text: string) {
-    await cdp(tab.id, 'Input.insertText', { text });
+export async function insertText(grant: SiteGrant, text: string) {
+    await currentTab(grant);
+    await cdp(grant.tabId, 'Input.insertText', { text });
 }
 
-export async function pressKeys(tab: WorkTab, presses: KeyPress[]) {
-    for (const press of presses) {
-        const base = { key: press.key, code: press.code, windowsVirtualKeyCode: press.keyCode, modifiers: press.modifiers };
-        await cdp(tab.id, 'Input.dispatchKeyEvent', { ...base, type: press.text ? 'keyDown' : 'rawKeyDown', text: press.text });
-        await cdp(tab.id, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' });
+/** Presses the keys repeat times, stopping as soon as the tab leaves the granted site. */
+export async function pressKeys(grant: SiteGrant, presses: KeyPress[], repeat = 1) {
+    for (let round = 0; round < repeat; round++) {
+        for (const press of presses) {
+            await currentTab(grant);
+            const base = { key: press.key, code: press.code, windowsVirtualKeyCode: press.keyCode, modifiers: press.modifiers };
+            await cdp(grant.tabId, 'Input.dispatchKeyEvent', { ...base, type: press.text ? 'keyDown' : 'rawKeyDown', text: press.text });
+            await cdp(grant.tabId, 'Input.dispatchKeyEvent', { ...base, type: 'keyUp' });
+        }
     }
 }

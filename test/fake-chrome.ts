@@ -1,5 +1,8 @@
+import { pageAddress } from '../src/background/scripting.ts';
+
 export interface FakeTab {
     id: number;
+    documentId: string;
     windowId: number;
     groupId: number;
     url: string;
@@ -44,6 +47,7 @@ export const fake = {
     commands: [] as { method: string; params?: Record<string, unknown>; tabId: number }[],
     injections: [] as { func: unknown; args: unknown[]; tabId: number }[],
     script: (() => undefined) as ScriptHandler,
+    probed: (() => {}) as (tabId: number) => void,
     command: (() => ({})) as CommandHandler,
     beforeUnload: new Set<number>(),
     history: new Map<number, { back: string[]; forward: string[] }>(),
@@ -51,6 +55,7 @@ export const fake = {
     stalled: new Set<string>(),
     nextTabId: 100,
     nextGroupId: 1,
+    nextDocumentId: 1,
 };
 
 export function resetChrome() {
@@ -68,13 +73,19 @@ export function resetChrome() {
     fake.history.clear();
     fake.redirects.clear();
     fake.stalled.clear();
+    fake.probed = () => {};
     fake.nextTabId = 100;
     fake.nextGroupId = 1;
+    fake.nextDocumentId = 1;
+}
+
+function newDocumentId() {
+    return `document-${fake.nextDocumentId++}`;
 }
 
 export function addTab(partial: Partial<FakeTab> = {}) {
     const tab: FakeTab = {
-        id: fake.nextTabId++, windowId: 1, groupId: -1, url: 'https://example.com/', title: 'Example', active: false, status: 'complete',
+        id: fake.nextTabId++, documentId: newDocumentId(), windowId: 1, groupId: -1, url: 'https://example.com/', title: 'Example', active: false, status: 'complete',
         ...partial,
     };
     fake.tabs.set(tab.id, tab);
@@ -93,6 +104,7 @@ function landing(url: string) {
 
 function finishNavigation(tab: FakeTab, url: string) {
     tab.url = landing(url);
+    tab.documentId = newDocumentId();
     tab.title = new URL(tab.url).host || tab.url;
     tab.status = 'loading';
     events.updated.fire(tab.id, { status: 'loading' }, { ...tab });
@@ -201,9 +213,16 @@ const chromeFake = {
         },
     },
     scripting: {
-        executeScript: async ({ target, func, args }: { target: { tabId: number }; func: unknown; args?: unknown[] }) => {
+        executeScript: async ({ target, func, args }: { target: { tabId: number; documentIds?: string[] }; func: unknown; args?: unknown[] }) => {
+            const tab = tabOrThrow(target.tabId);
+            if (func === pageAddress) {
+                const probe = { result: tab.url, documentId: tab.documentId };
+                fake.probed(tab.id);
+                return [probe];
+            }
+            if (target.documentIds && !target.documentIds.includes(tab.documentId)) throw new Error(`No document with id: ${target.documentIds[0]}.`);
             fake.injections.push({ func, args: args ?? [], tabId: target.tabId });
-            return [{ result: await fake.script(func, args ?? [], target.tabId) }];
+            return [{ result: await fake.script(func, args ?? [], target.tabId), documentId: tab.documentId }];
         },
     },
     debugger: {
@@ -231,4 +250,9 @@ resetChrome();
 
 export function commandsOf(method: string) {
     return fake.commands.filter(command => command.method === method).map(command => command.params);
+}
+
+/** The page in the tab goes to another address on its own, as a script or a redirect would. */
+export function pageNavigates(tabId: number, url: string) {
+    finishNavigation(tabOrThrow(tabId), url);
 }

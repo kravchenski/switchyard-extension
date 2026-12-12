@@ -64,7 +64,7 @@ export const uploadFile: Tool = {
             const ok = await context.confirm({ tool: 'upload_file', summary: `Upload the local file "${filePath}" to ${origin}?`, origin, sensitive: true });
             if (!ok) throw new ToolError(`The user did not allow uploading ${filePath}`);
             const { uploadLocalFile } = await import('../background/file-upload.ts');
-            await uploadLocalFile(tab, args.ref as string, filePath);
+            await uploadLocalFile({ tabId: tab.id, origin }, args.ref as string, filePath);
             return json({ uploaded: filePath.split(/[\\/]/).pop(), via: 'input' });
         }
         const file = getAttachment(args.file as string);
@@ -75,8 +75,8 @@ export const uploadFile: Tool = {
                 : 'No files are attached. Use filePath for an existing file on the computer running Chrome, create_file to make one, or ask the user to attach it with + in the side panel.');
         }
         const tab = await workTab(args.tabId as number | undefined, context);
-        await ensureSiteAllowed(tab, 'upload_file', `Upload "${file.name}"`, context);
-        const result = await runInTab(tab, uploadToRef, args.ref as string, { name: file.name, mimeType: file.mimeType || 'application/octet-stream', data: file.data });
+        const grant = await ensureSiteAllowed(tab, 'upload_file', `Upload "${file.name}"`, context);
+        const result = await runInTab(grant, uploadToRef, args.ref as string, { name: file.name, mimeType: file.mimeType || 'application/octet-stream', data: file.data });
         if (!result.ok) throw new ToolError(result.error!);
         return json({ uploaded: file.name, via: result.via });
     },
