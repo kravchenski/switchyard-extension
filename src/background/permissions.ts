@@ -1,4 +1,5 @@
 import { ToolError, type Confirmation, type ConfirmRequest, type ToolContext } from '../tools/registry.ts';
+import type { FrameBox } from '../content/frames.ts';
 import { loadSettings } from '../shared/settings.ts';
 import { isScriptable, originOf, type WorkTab } from './session.ts';
 
@@ -88,6 +89,12 @@ export async function isApproved(url: string | undefined) {
     if (!(await loadSettings()).askBeforeActing) return true;
     const origin = isScriptable(url) ? originOf(url) : undefined;
     return !!origin && (await approvedOrigins()).includes(origin);
+}
+
+/** The embedded frames that are neither on the granted site nor on a site the user approved. */
+export async function unapprovedFrames(grant: SiteGrant, frames: FrameBox[]) {
+    const allowed = await Promise.all(frames.map(frame => frame.origin === grant.origin || isApproved(frame.origin ?? undefined)));
+    return frames.filter((_, index) => !allowed[index]);
 }
 
 function siteOf(url: string | undefined) {

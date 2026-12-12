@@ -1,6 +1,7 @@
 import { addTab, commandsOf, fake, pageNavigates, resetChrome } from './fake-chrome.ts';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
+import { embeddedFrames, type FrameBox, type FrameQuery } from '../src/content/frames.ts';
 import { locateRef, snapshotPage } from '../src/content/snapshot.ts';
 import { computer } from '../src/tools/computer.ts';
 import { ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
@@ -11,6 +12,7 @@ let approve: boolean;
 let viewport: { width: number; height: number };
 let deviceScale: number;
 let draws: number[][];
+let fills: number[][];
 const context: ToolContext = { source: 'panel', confirm: async (request) => { asked.push(request); return approve; } };
 const globals = globalThis as unknown as Record<string, unknown>;
 const saved = { createImageBitmap: globals.createImageBitmap, OffscreenCanvas: globals.OffscreenCanvas };
@@ -18,7 +20,11 @@ const saved = { createImageBitmap: globals.createImageBitmap, OffscreenCanvas: g
 class FakeCanvas {
     constructor(readonly width: number, readonly height: number) {}
     getContext() {
-        return { drawImage: (_image: unknown, ...rect: number[]) => { draws.push([...rect, this.width, this.height]); } };
+        return {
+            fillStyle: '',
+            drawImage: (_image: unknown, ...rect: number[]) => { draws.push([...rect, this.width, this.height]); },
+            fillRect: (...rect: number[]) => { fills.push(rect); },
+        };
     }
     async convertToBlob() {
         return new Blob(['jpeg']);
@@ -43,12 +49,13 @@ beforeEach(() => {
     asked = [];
     approve = true;
     draws = [];
+    fills = [];
     viewport = { width: 1280, height: 800 };
     deviceScale = 1;
     tab = addTab({ url: 'https://shop.example/', active: true });
     fake.script = (func, args) => func === locateRef
         ? (args[0] === 'ref_5' ? { x: 100, y: 200, tag: 'button', editable: false, offscreen: false } : null)
-        : undefined;
+        : func === embeddedFrames ? [] : undefined;
     fake.command = (method) => {
         if (method === 'Page.getLayoutMetrics') return { cssLayoutViewport: { clientWidth: viewport.width, clientHeight: viewport.height } };
         if (method === 'Page.captureScreenshot') return { data: btoa('png') };
@@ -314,5 +321,83 @@ describe('input stays on the site that was approved', () => {
         const result = await registry.call('computer', { tabId: tab.id, action: 'screenshot' }, context);
         expect(result.isError).toBe(true);
         expect(result.content.some(part => part.type === 'image')).toBe(false);
+    });
+});
+
+describe('embedded frames from other sites', () => {
+    let frames: FrameBox[];
+    let focused: FrameBox[];
+    const payFrame: FrameBox = { tag: 'iframe', origin: 'https://pay.example', x: 0, y: 100, width: 400, height: 300 };
+
+    beforeEach(() => {
+        fake.local.settings = { askBeforeActing: true };
+        fake.session.approvedOrigins = ['https://shop.example'];
+        frames = [];
+        focused = [];
+        fake.script = (func, args) => {
+            if (func === locateRef) return args[0] === 'ref_5' ? { x: 100, y: 200, tag: 'button', editable: false, offscreen: false } : null;
+            if (func !== embeddedFrames) return undefined;
+            const query = args[0] as FrameQuery;
+            if (query.kind === 'focus') return focused;
+            if (query.kind === 'visible') return frames;
+            return frames.filter(frame => query.x >= frame.x && query.x < frame.x + frame.width && query.y >= frame.y && query.y < frame.y + frame.height);
+        };
+    });
+
+    const inputs = () => fake.commands.filter(command => command.method.startsWith('Input.'));
+
+    test.each([
+        { action: 'left_click', coordinate: [40, 160] },
+        { action: 'left_click', ref: 'ref_5' },
+        { action: 'hover', coordinate: [40, 160] },
+        { action: 'scroll', scroll_direction: 'down', coordinate: [40, 160] },
+        { action: 'left_click_drag', start_coordinate: [500, 500], coordinate: [40, 160] },
+    ])('$action into a frame from a site that is not approved is refused and names that site', async (args) => {
+        frames = [payFrame];
+        const result = await registry.call('computer', { tabId: tab.id, ...args }, context);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain('https://pay.example');
+        expect(inputs()).toEqual([]);
+    });
+
+    test('a frame whose site cannot be told is refused', async () => {
+        frames = [{ ...payFrame, origin: null }];
+        const result = await registry.call('computer', { tabId: tab.id, action: 'left_click', coordinate: [40, 160] }, context);
+        expect(result.isError).toBe(true);
+        expect(inputs()).toEqual([]);
+    });
+
+    test('a click into a frame from an approved site goes through', async () => {
+        fake.session.approvedOrigins = ['https://shop.example', 'https://pay.example'];
+        frames = [payFrame];
+        await run({ action: 'left_click', coordinate: [40, 160] });
+        expect(mouseEvents().map(event => event.type)).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased']);
+    });
+
+    test.each([
+        { action: 'type', text: 'hello' },
+        { action: 'key', text: 'Enter' },
+    ])('$action while the focus is in a frame from a site that is not approved is refused', async (args) => {
+        focused = [payFrame];
+        const result = await registry.call('computer', { tabId: tab.id, ...args }, context);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain('https://pay.example');
+        expect(inputs()).toEqual([]);
+    });
+
+    test('a screenshot blanks frames from sites that are not approved and says so', async () => {
+        fake.session.approvedOrigins = ['https://shop.example', 'https://maps.example'];
+        frames = [payFrame, { tag: 'iframe', origin: 'https://maps.example', x: 500, y: 0, width: 100, height: 100 }];
+        const result = await run({ action: 'screenshot' });
+        expect(fills).toEqual([[0, 100, 400, 300]]);
+        expect(textOf(result)).toContain('https://pay.example');
+        expect(textOf(result)).not.toContain('maps.example');
+    });
+
+    test('blanked rectangles follow the screenshot scale', async () => {
+        viewport = { width: 3136, height: 1600 };
+        frames = [payFrame];
+        await run({ action: 'screenshot' });
+        expect(fills).toEqual([[0, 50, 200, 150]]);
     });
 });
