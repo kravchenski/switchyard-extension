@@ -311,10 +311,58 @@ export async function ensureFocusFree(grant: SiteGrant) {
     if (blocker) throw refusal('The focused element', blocker.origin);
 }
 
-/** The areas of the viewport to paint over in a screenshot, with the sites they belong to. */
+const LOOK_GROUP = 'switchyard-look';
+const NOTHING_SEEN: Seen = { looks: new Map(), backdrops: [] };
+
+function readLooks(...nodes: Element[]) {
+    return nodes.map(node => ({
+        reflect: getComputedStyle(node).getPropertyValue('-webkit-box-reflect'),
+        running: node.getAnimations().filter(animation => animation.playState === 'running').length,
+    }));
+}
+
+function findBackdrops(...roots: ShadowRoot[]) {
+    return [document, ...roots].flatMap(root => [...root.querySelectorAll('*')]).filter(element => getComputedStyle(element).getPropertyValue('backdrop-filter') !== 'none');
+}
+
+function isLook(value: unknown): value is Look {
+    return typeof value === 'object' && value !== null && 'reflect' in value && typeof value.reflect === 'string' && 'running' in value && typeof value.running === 'number';
+}
+
+async function inspectFrame(tabId: number, target: LookTarget): Promise<Seen> {
+    const { executionContextId } = await cdp<{ executionContextId: number }>(tabId, 'Page.createIsolatedWorld', { frameId: target.frameId, worldName: 'switchyard' });
+    const handles = (ids: number[]) => Promise.all(ids.map(backendNodeId => cdp<{ object: { objectId: string } }>(tabId, 'DOM.resolveNode', { backendNodeId, executionContextId, objectGroup: LOOK_GROUP })
+        .then(({ object }) => ({ objectId: object.objectId }))));
+    const call = async (declaration: (...nodes: never[]) => unknown, ids: number[], returnByValue: boolean) => (await cdp<{ result: { value?: unknown; objectId?: string } }>(tabId, 'Runtime.callFunctionOn', {
+        functionDeclaration: String(declaration), executionContextId, arguments: await handles(ids), returnByValue, objectGroup: LOOK_GROUP,
+    })).result;
+    const values = (await call(readLooks, target.elements, true)).value;
+    const looks = new Map(target.elements.flatMap((id, index) => {
+        const look: unknown = Array.isArray(values) ? values[index] : undefined;
+        return isLook(look) ? [[id, look] as const] : [];
+    }));
+    const found = await call(findBackdrops, target.roots, false);
+    if (!found.objectId) throw new Error('No backdrop list');
+    const { result: items } = await cdp<{ result: { name: string; value?: { objectId?: string } }[] }>(tabId, 'Runtime.getProperties', { objectId: found.objectId, ownProperties: true });
+    const boxes = await Promise.all(items.flatMap(item => /^\d+$/.test(item.name) && item.value?.objectId ? [item.value.objectId] : []).map(objectId =>
+        cdp<{ model: { border: number[] } }>(tabId, 'DOM.getBoxModel', { objectId }).then(box => [quadBox(box.model.border)], () => [])));
+    return { looks, backdrops: boxes.flat() };
+}
+
+async function inspect(tabId: number, scan: Scan): Promise<Seen> {
+    try {
+        const parts = await Promise.all(lookTargets(scan).map(target => inspectFrame(tabId, target)));
+        return { looks: new Map(parts.flatMap(part => [...part.looks])), backdrops: parts.flatMap(part => part.backdrops) };
+    } finally {
+        await cdp(tabId, 'Runtime.releaseObjectGroup', { objectGroup: LOOK_GROUP }).catch(() => undefined);
+    }
+}
+
+/** The areas of the viewport to paint over in a screenshot, with the sites they belong to; refused while a frame on a site that is not approved is reflected or animated. */
 export async function blockedAreas(grant: SiteGrant, viewport: { width: number; height: number }) {
     const found = await scanFor(grant);
     if (!found) return [];
-    if (found.blocked.kind === 'everywhere') return [{ origin: found.blocked.origin ?? UNKNOWN_SITE, box: { x: 0, y: 0, ...viewport } }];
-    return found.blocked.frames.flatMap(frame => frame.quad ? [{ origin: frame.origin ?? UNKNOWN_SITE, box: quadBox(frame.quad) }] : []);
+    const plan = paintPlan(found, await inspect(grant.tabId, found).catch(() => NOTHING_SEEN), viewport);
+    if (plan.kind === 'refused') throw new ToolError(`A frame from ${plan.origin} on this page is reflected or animated; screenshots are refused while it is visible.`);
+    return plan.areas;
 }

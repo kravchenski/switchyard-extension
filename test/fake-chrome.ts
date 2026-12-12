@@ -73,6 +73,9 @@ export const fake = {
     probed: (() => {}) as (tabId: number) => void,
     frames: [] as FakeFrame[],
     focus: 3 as number | null | 'unknown',
+    looks: new Map<number, { reflect?: string; running?: number }>(),
+    backdrops: [] as { id: number; quad: number[] }[],
+    lookFails: false,
     command: (() => ({})) as CommandHandler,
     beforeUnload: new Set<number>(),
     history: new Map<number, { back: string[]; forward: string[] }>(),
@@ -101,6 +104,9 @@ export function resetChrome() {
     fake.probed = () => {};
     fake.frames = [];
     fake.focus = 3;
+    fake.looks = new Map();
+    fake.backdrops = [];
+    fake.lookFails = false;
     fake.nextTabId = 100;
     fake.nextGroupId = 1;
     fake.nextDocumentId = 1;
@@ -178,6 +184,14 @@ function ownerNodes(parentId: string): FakeDomNode[] {
     });
 }
 
+function lookAnswer(params: Record<string, unknown> | undefined) {
+    if (fake.lookFails) throw new Error('Cannot find context with specified id');
+    const declaration = String(params?.functionDeclaration);
+    if (declaration.includes('backdrop-filter')) return { result: { type: 'object', subtype: 'array', objectId: 'backdrops' } };
+    const nodes = (params?.arguments as { objectId: string }[]).map(argument => Number(argument.objectId.slice(5)));
+    return { result: { type: 'object', value: nodes.map(node => ({ reflect: fake.looks.get(node)?.reflect ?? 'none', running: fake.looks.get(node)?.running ?? 0 })) } };
+}
+
 function pageCommand(method: string, params: Record<string, unknown> | undefined, tab: FakeTab): { answer: unknown } | undefined {
     if (method === 'Page.getFrameTree') return { answer: { frameTree: frameTree('main', tab.url) } };
     if (method === 'DOM.getDocument' && params?.pierce) {
@@ -185,10 +199,19 @@ function pageCommand(method: string, params: Record<string, unknown> | undefined
         return { answer: { root: { nodeType: 9, nodeName: '#document', backendNodeId: 1, children: [{ nodeType: 1, nodeName: 'HTML', backendNodeId: 2, children: [body] }] } } };
     }
     if (method === 'DOM.getBoxModel') {
+        const backdrop = fake.backdrops.find(candidate => `node-${candidate.id}` === params?.objectId);
+        if (backdrop) return { answer: { model: { border: backdrop.quad } } };
         const frame = fake.frames.find(candidate => candidate.owner === params?.backendNodeId);
         if (!frame || frame.quad === null) throw new Error('Could not compute box model.');
         return { answer: { model: { border: frame.quad ?? [0, 0, 0, 0, 0, 0, 0, 0] } } };
     }
+    if (method === 'DOM.resolveNode') return { answer: { object: { type: 'object', objectId: `node-${params?.backendNodeId}` } } };
+    if (method === 'Runtime.callFunctionOn') return { answer: lookAnswer(params) };
+    if (method === 'Runtime.getProperties' && params?.objectId === 'backdrops') {
+        const items = fake.backdrops.map((backdrop, index) => ({ name: String(index), value: { type: 'object', objectId: `node-${backdrop.id}` } }));
+        return { answer: { result: [...items, { name: 'length', value: { type: 'number', value: items.length } }] } };
+    }
+    if (method === 'Runtime.releaseObjectGroup') return { answer: {} };
     if (method === 'Page.createIsolatedWorld') return { answer: { executionContextId: 1 } };
     if (method === 'Runtime.evaluate') {
         if (fake.focus === 'unknown') throw new Error('Cannot find context with specified id');

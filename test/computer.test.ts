@@ -505,6 +505,56 @@ describe('embedded frames from other sites', () => {
         expect(released[0]!.x as number).toBeLessThan(150);
     });
 
+    test.each([
+        { action: 'screenshot' },
+        { action: 'zoom', region: [0, 0, 640, 400] },
+    ])('$action of a page with a reflected frame on a site that is not approved is refused and names that site', async (args) => {
+        fake.frames = [payFrame];
+        fake.looks.set(10, { reflect: 'below 0px' });
+        const result = await registry.call('computer', { tabId: tab.id, ...args }, context);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain('A frame from https://bank.example on this page is reflected or animated');
+        expect(result.content.some(part => part.type === 'image')).toBe(false);
+    });
+
+    test('a screenshot is refused while an ancestor behind a closed shadow root animates such a frame', async () => {
+        fake.frames = [{ ...payFrame, closedShadow: true }];
+        fake.looks.set(20_010, { running: 1 });
+        const result = await registry.call('computer', { tabId: tab.id, action: 'screenshot' }, context);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain('https://bank.example');
+    });
+
+    test('a screenshot is refused when such a frame starts to move during the capture', async () => {
+        fake.frames = [payFrame];
+        const answer = fake.command;
+        fake.command = (method, params, tabId) => {
+            if (method === 'Page.captureScreenshot') fake.looks.set(3, { running: 1 });
+            return answer(method, params, tabId);
+        };
+        const result = await registry.call('computer', { tabId: tab.id, action: 'screenshot' }, context);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain('https://bank.example');
+    });
+
+    test('a screenshot is refused when the elements around such a frame cannot be inspected', async () => {
+        fake.frames = [payFrame];
+        fake.lookFails = true;
+        const result = await registry.call('computer', { tabId: tab.id, action: 'screenshot' }, context);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain('https://bank.example');
+    });
+
+    test('a screenshot paints over elements with a backdrop filter over such a frame, inspected in an isolated world', async () => {
+        fake.frames = [payFrame];
+        fake.backdrops = [{ id: 70, quad: box(350, 50, 100, 100) }, { id: 71, quad: box(900, 600, 50, 50) }];
+        await run({ action: 'screenshot' });
+        expect(fills).toContainEqual([0, 100, 400, 300]);
+        expect(fills).toContainEqual([350, 50, 100, 100]);
+        expect(fills).not.toContainEqual([900, 600, 50, 50]);
+        expect(commandsOf('DOM.resolveNode').every(params => params?.executionContextId === 1)).toBe(true);
+    });
+
     test('painted rectangles follow the screenshot scale', async () => {
         viewport = { width: 3136, height: 1600 };
         fake.frames = [payFrame];
