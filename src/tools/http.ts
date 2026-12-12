@@ -60,7 +60,16 @@ export function mediaType(response: Response) {
     return (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
 }
 
-const LOCAL_NAME = /(^|\.)localhost\.?$/i;
+const PRIVATE_SUFFIXES = [
+    'localhost', 'local', 'lan', 'home', 'home.arpa', 'internal', 'intranet', 'corp', 'private', 'localdomain', 'test', 'invalid', 'onion',
+    'nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'lvh.me', 'vcap.me', 'traefik.me', 'localhost.direct',
+];
+
+function privateName(host: string) {
+    const name = host.toLowerCase().replace(/\.$/, '');
+    if (!name.includes('.') && !name.startsWith('[')) return true;
+    return PRIVATE_SUFFIXES.some(suffix => name === suffix || name.endsWith(`.${suffix}`));
+}
 
 function privateIpv4([a, b]: number[]) {
     if (a === undefined || b === undefined) return false;
@@ -95,7 +104,7 @@ function privateIpv6(groups: number[]) {
 
 export function isPrivateAddress(url: string) {
     const host = new URL(url).hostname;
-    if (LOCAL_NAME.test(host)) return true;
+    if (privateName(host)) return true;
     const ipv4 = ipv4Parts(host);
     if (ipv4) return privateIpv4(ipv4);
     const ipv6 = ipv6Groups(host);

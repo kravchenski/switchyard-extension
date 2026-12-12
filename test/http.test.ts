@@ -6,9 +6,13 @@ describe('private addresses', () => {
         'localhost', 'app.localhost', 'localhost.', '0.0.0.0', '0.1.2.3', '10.0.0.1', '127.0.0.1', '127.255.255.254',
         '169.254.0.1', '172.16.0.1', '172.31.255.255', '192.168.0.1', '100.64.0.1', '100.127.255.255',
         '[::1]', '[::]', '[fc00::1]', '[fdff::1]', '[fe80::1]', '[febf::1]', '[::ffff:10.0.0.1]', '[::ffff:100.64.0.1]',
+        'nas', 'mylocalhost', 'router.', 'printer.local', 'nas.lan', 'box.home', 'hub.home.arpa', 'db.internal', 'wiki.intranet', 'mail.corp',
+        'vault.private', 'host.localdomain', 'site.test', 'nothing.invalid', 'hidden.onion', 'NAS.LAN.',
+        'nip.io', '10.0.0.1.nip.io', '10-0-0-1.nip.io', 'app.192.168.1.1.sslip.io', 'xip.io', '127.0.0.1.xip.io', 'localtest.me', 'a.localtest.me',
+        'lvh.me', 'api.lvh.me', 'vcap.me', 'x.vcap.me', 'traefik.me', 'app.traefik.me', 'localhost.direct', 'x.localhost.direct',
     ];
     const publicHosts = [
-        'example.com', 'localhost.example', 'mylocalhost', '1.1.1.1', '8.8.8.8', '9.255.255.255', '11.0.0.1', '126.0.0.1', '128.0.0.1',
+        'example.com', 'localhost.example', 'mylocalhost.com', 'lan.example.com', 'local.com', 'internal.example', 'notnip.io', 'nip.io.example', 'testing.dev', 'shop.example', '1.1.1.1', '8.8.8.8', '9.255.255.255', '11.0.0.1', '126.0.0.1', '128.0.0.1',
         '169.253.0.1', '1.254.0.1', '172.15.255.255', '172.32.0.1', '8.168.0.1', '192.167.0.1', '192.169.0.1', '1.16.0.1', '1.64.0.1',
         '100.63.255.255', '100.128.0.1', '[2001:db8::1]', '[::2]', '[::1:1]', '[fbff::1]', '[fec0::1]', '[::ffff:8.8.8.8]', '[2001:db8:1:2:3:4:5:6]',
     ];

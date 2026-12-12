@@ -85,6 +85,17 @@ describe('web_fetch', () => {
         expect(fake.requests).toEqual([]);
     });
 
+    test('refuses intranet names and wildcard DNS names for private addresses without asking, requesting or using Exa', async () => {
+        const exaCalls: unknown[] = [];
+        WEB_IO.exa = async (_tool, args) => { exaCalls.push(args); return '# Secret\n\ninternal'; };
+        const urls = ['http://nas/', 'http://nas.lan/', 'http://printer.local/', 'https://wiki.corp/', 'http://10-0-0-1.nip.io/', 'http://app.10.0.0.1.sslip.io/'];
+
+        expect(errors(await fetchPages(urls))).toEqual(Array(urls.length).fill(PRIVATE));
+        expect(fake.requests).toEqual([]);
+        expect(fake.confirms).toEqual([]);
+        expect(exaCalls).toEqual([]);
+    });
+
     test('reads public addresses that only look close to private ranges', async () => {
         const urls = ['http://172.32.0.1/', 'http://100.128.0.1/', 'http://192.169.0.1/', 'http://[2001:db8::1]/', 'http://localhost.example/'];
         fake.pages = Object.fromEntries(urls.map(url => [url, article('Public')]));
