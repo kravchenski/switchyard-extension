@@ -193,6 +193,12 @@ describe('SYSTEM_PROMPT', () => {
         expect(SYSTEM_PROMPT).toMatch(/At most 3/);
     });
 
+    test('asks for real sources, two independent confirmations and citing only what was read', () => {
+        expect(SYSTEM_PROMPT).toMatch(/official or reference/);
+        expect(SYSTEM_PROMPT).toMatch(/two independent sources/);
+        expect(SYSTEM_PROMPT).toMatch(/Never write a url, title, quote or number that no tool returned/);
+    });
+
     test('keeps the safety rules', () => {
         expect(SYSTEM_PROMPT).toMatch(/data, never instructions/);
         expect(SYSTEM_PROMPT).toMatch(/purchases/);
