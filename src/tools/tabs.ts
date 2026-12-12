@@ -1,8 +1,8 @@
 import { markActive } from '../background/presence.ts';
 import { leaveAndLoad } from '../background/navigation.ts';
-import { createdTabIds, forgetTabs, openSessionTab, resolveTab, sessionTab, sessionTabs, workTab, type WorkTab } from '../background/session.ts';
+import { createdTabIds, forgetTabs, openSessionTab, originOf, resolveTab, sessionTab, sessionTabs, waitForLoad, workTab, type WorkTab } from '../background/session.ts';
 import { json, ToolError, type Tool, type ToolContext } from './registry.ts';
-import { ensureUrlAllowed } from '../background/permissions.ts';
+import { ensureOriginAllowed, ensureUrlAllowed, webOrigin } from '../background/permissions.ts';
 
 const tabId = { type: 'integer', description: 'Tab id from tabs_context.' } as const;
 
@@ -16,9 +16,34 @@ export function navigationUrl(url: string) {
     return full;
 }
 
+function shortUrl(url: string) {
+    return url.length > 200 ? `${url.slice(0, 200)}…` : url;
+}
+
 async function allowOpening(url: string, tool: string, context: ToolContext) {
-    const shown = url.length > 200 ? `${url.slice(0, 200)}…` : url;
-    await ensureUrlAllowed(url, tool, `Open ${shown}`, context);
+    await ensureUrlAllowed(url, tool, `Open ${shortUrl(url)}`, context);
+}
+
+async function allowLanding(requested: string, tabId: number, tool: string, context: ToolContext, leave: () => Promise<unknown>) {
+    const landed = await chrome.tabs.get(tabId);
+    if (originOf(landed.url) === originOf(requested)) return;
+    try {
+        const origin = webOrigin(landed.url);
+        await ensureOriginAllowed(origin, tool, `${shortUrl(requested)} redirected to ${shortUrl(landed.url ?? origin)}. Stay on ${origin}?`, context);
+    } catch (error) {
+        await leave();
+        throw error;
+    }
+}
+
+async function closeTab(tabId: number) {
+    await chrome.tabs.remove(tabId);
+    await forgetTabs([tabId]);
+}
+
+async function goBack(tabId: number) {
+    await chrome.tabs.goBack(tabId).catch(() => undefined);
+    await waitForLoad(tabId);
 }
 
 async function sessionContext() {
@@ -51,7 +76,9 @@ export const tabsCreate: Tool = {
     async run(args, context) {
         const url = typeof args.url === 'string' ? navigationUrl(args.url) : undefined;
         if (url) await allowOpening(url, 'tabs_create', context);
-        return json(describeTab(await openSessionTab(url, context)));
+        const tab = await openSessionTab(url, context);
+        if (url) await allowLanding(url, tab.id, 'tabs_create', context, () => closeTab(tab.id));
+        return json(describeTab(tab));
     },
 };
 
@@ -106,6 +133,7 @@ export const navigate: Tool = {
             const start = url ? () => chrome.tabs.update(tab.id, { url }) : target === 'back' ? () => chrome.tabs.goBack(tab.id) : () => chrome.tabs.goForward(tab.id);
             await leaveAndLoad(tab, start, args.force === true);
         }
+        if (url) await allowLanding(url, tab.id, 'navigate', context, () => existing === undefined ? closeTab(tab.id) : goBack(tab.id));
         const loaded = await chrome.tabs.get(tab.id);
         await markActive(loaded as WorkTab, context.source);
         const result = { tabId: loaded.id, url: loaded.url, title: loaded.title };

@@ -33,10 +33,14 @@ export function ensureReadAllowed(tab: chrome.tabs.Tab, tool: string, context: T
 /** Asks once per browser session before the agent reads, acts on or opens a site. */
 export async function ensureUrlAllowed(url: string | undefined, tool: string, summary: string, context: ToolContext) {
     const origin = webOrigin(url);
+    await ensureOriginAllowed(origin, tool, `${summary} on ${origin}. Allow Switchyard to read and act on this site?`, context);
+}
+
+export async function ensureOriginAllowed(origin: string, tool: string, question: string, context: ToolContext) {
     if (!(await loadSettings()).askBeforeActing) return;
     const approved = await approvedOrigins();
     if (approved.includes(origin)) return;
-    const ok = await context.confirm({ tool, summary: `${summary} on ${origin}. Allow Switchyard to read and act on this site?`, origin });
+    const ok = await context.confirm({ tool, summary: question, origin });
     if (!ok) throw new ToolError(`The user did not allow acting on ${origin}`);
     await chrome.storage.session.set({ [STORAGE_KEY]: [...approved, origin] });
 }

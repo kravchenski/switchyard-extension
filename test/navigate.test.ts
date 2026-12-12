@@ -1,5 +1,5 @@
 import { addTab, commandsOf, fake, resetChrome } from './fake-chrome.ts';
-import { beforeEach, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
 import { TAB_TOOLS } from '../src/tools/tabs.ts';
 import { ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
@@ -7,13 +7,15 @@ import { ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } 
 const registry = new ToolRegistry().register(...TAB_TOOLS);
 let asked: ConfirmRequest[];
 let approve: boolean;
-const context: ToolContext = { source: 'panel', confirm: async (request) => { asked.push(request); return approve; } };
+let answers: boolean[];
+const context: ToolContext = { source: 'panel', confirm: async (request) => { asked.push(request); return answers.shift() ?? approve; } };
 
 beforeEach(() => {
     resetChrome();
     endPresence();
     asked = [];
     approve = true;
+    answers = [];
 });
 
 function textOf(result: ToolResult) {
@@ -93,4 +95,63 @@ test('a "Leave site?" prompt blocks navigation unless force is true', async () =
     const forced = body(await registry.call('navigate', { url: 'https://b.example/', tabId: tab.id, force: true }, context));
     expect(forced.url).toBe('https://b.example/');
     expect(commandsOf('Page.handleJavaScriptDialog')).toEqual([{ accept: false }, { accept: true }]);
+});
+
+describe('a navigation that lands on another site', () => {
+    beforeEach(() => {
+        fake.local.settings = { askBeforeActing: true };
+        fake.redirects.set('https://login.example/', 'https://intranet.example/home');
+    });
+
+    test('navigate asks again for the site it was redirected to and goes back when declined', async () => {
+        const tab = addTab({ url: 'https://start.example/' });
+        answers = [true, true, false];
+        body(await registry.call('navigate', { url: 'https://start.example/next', tabId: tab.id }, context));
+        const result = await registry.call('navigate', { url: 'https://login.example/', tabId: tab.id }, context);
+        expect(result.isError).toBe(true);
+        expect(asked[2]).toMatchObject({ tool: 'navigate', origin: 'https://intranet.example' });
+        expect(asked[2]!.summary).toBe('https://login.example/ redirected to https://intranet.example/home. Stay on https://intranet.example?');
+        expect(fake.tabs.get(tab.id)!.url).toBe('https://start.example/next');
+    });
+
+    test('navigate stays on the site it was redirected to when the user agrees', async () => {
+        const tab = addTab({ url: 'https://start.example/' });
+        const result = body(await registry.call('navigate', { url: 'https://login.example/', tabId: tab.id }, context));
+        expect(result.url).toBe('https://intranet.example/home');
+        expect(asked.map(request => request.origin)).toEqual(['https://login.example', 'https://intranet.example']);
+    });
+
+    test('a redirect within the same site or to an approved site asks nothing more', async () => {
+        fake.redirects.set('https://login.example/', 'https://login.example/sso');
+        fake.redirects.set('https://other.example/', 'https://login.example/');
+        const tab = addTab({ url: 'https://login.example/start' });
+        body(await registry.call('navigate', { url: 'https://login.example/', tabId: tab.id }, context));
+        body(await registry.call('navigate', { url: 'https://other.example/', tabId: tab.id }, context));
+        expect(asked.map(request => request.origin)).toEqual(['https://login.example', 'https://other.example']);
+    });
+
+    test('tabs_create closes the tab it opened when the user declines the site it was redirected to', async () => {
+        answers = [true, false];
+        const result = await registry.call('tabs_create', { url: 'https://login.example/' }, context);
+        expect(result.isError).toBe(true);
+        expect(fake.tabs.size).toBe(0);
+    });
+
+    test('navigate without a tabId closes the session tab it opened when the redirect is declined', async () => {
+        answers = [true, false];
+        const result = await registry.call('navigate', { url: 'https://login.example/' }, context);
+        expect(result.isError).toBe(true);
+        expect(fake.tabs.size).toBe(0);
+    });
+
+    test('a redirect to an address that is not http or https is refused and undone even without asking', async () => {
+        fake.local.settings = { askBeforeActing: false };
+        fake.redirects.set('https://login.example/', 'file:///etc/passwd');
+        const tab = addTab({ url: 'https://start.example/' });
+        const result = await registry.call('navigate', { url: 'https://login.example/', tabId: tab.id }, context);
+        expect(result.isError).toBe(true);
+        expect(fake.tabs.get(tab.id)!.url).toBe('https://start.example/');
+        expect((await registry.call('tabs_create', { url: 'https://login.example/' }, context)).isError).toBe(true);
+        expect(fake.tabs.size).toBe(1);
+    });
 });
