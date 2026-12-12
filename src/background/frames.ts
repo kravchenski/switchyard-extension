@@ -31,6 +31,7 @@ export interface DomNode {
     children?: DomNode[];
     shadowRoots?: DomNode[];
     contentDocument?: DomNode;
+    assignedSlot?: { backendNodeId: number };
 }
 
 export interface BlockedFrame {
@@ -133,14 +134,120 @@ interface CdpFrameTree {
     childFrames?: CdpFrameTree[];
 }
 
-interface Scan {
+export interface Scan {
     blocked: Blocked;
     root: DomNode;
     mainFrameId: string;
 }
 
+export interface Look {
+    reflect: string;
+    running: number;
+}
+
+export interface Seen {
+    looks: ReadonlyMap<number, Look>;
+    backdrops: readonly Box[];
+}
+
+export interface Area {
+    origin: string;
+    box: Box;
+}
+
+export type Plan = { kind: 'refused'; origin: string } | { kind: 'painted'; areas: Area[] };
+
+export interface LookTarget {
+    frameId: string;
+    elements: number[];
+    roots: number[];
+}
+
+interface Placed {
+    node: DomNode;
+    parent: number | undefined;
+    frameId: string;
+}
+
 const ELEMENT_NODE = 1;
+const FRAGMENT_NODE = 11;
 const UNKNOWN_SITE = 'a site Switchyard cannot tell';
+
+function placeAll(root: DomNode, mainFrameId: string) {
+    const placed = new Map<number, Placed>();
+    const visit = (node: DomNode, parent: number | undefined, frameId: string) => {
+        placed.set(node.backendNodeId, { node, parent, frameId });
+        for (const child of [...node.children ?? [], ...node.shadowRoots ?? []]) visit(child, node.backendNodeId, frameId);
+        if (node.contentDocument) visit(node.contentDocument, node.backendNodeId, node.frameId ?? frameId);
+    };
+    visit(root, undefined, mainFrameId);
+    return placed;
+}
+
+function layoutChain(placed: Map<number, Placed>, ownerId: number): Placed[] | undefined {
+    const chain: Placed[] = [];
+    let at = placed.get(ownerId);
+    while (at && !chain.includes(at)) {
+        chain.push(at);
+        const next = at.node.assignedSlot?.backendNodeId ?? at.parent;
+        if (next === undefined) return chain.filter(link => link.node.nodeType === ELEMENT_NODE);
+        at = placed.get(next);
+    }
+    return undefined;
+}
+
+function visibleFrames(blocked: Blocked) {
+    return blocked.kind === 'frames' ? blocked.frames.filter((frame): frame is BlockedFrame & { quad: Quad } => frame.quad !== null) : [];
+}
+
+/** The elements to inspect in each frame document: every element a blocked frame is laid out in, and the shadow roots of those documents. */
+export function lookTargets(scan: Scan): LookTarget[] {
+    const placed = placeAll(scan.root, scan.mainFrameId);
+    const targets = new Map<string, LookTarget>();
+    for (const frame of visibleFrames(scan.blocked)) {
+        for (const link of layoutChain(placed, frame.ownerId) ?? []) {
+            const target = targets.get(link.frameId) ?? { frameId: link.frameId, elements: [], roots: [] };
+            targets.set(link.frameId, target);
+            if (!target.elements.includes(link.node.backendNodeId)) target.elements.push(link.node.backendNodeId);
+        }
+    }
+    for (const { node, frameId } of placed.values()) {
+        if (node.nodeType === FRAGMENT_NODE) targets.get(frameId)?.roots.push(node.backendNodeId);
+    }
+    return [...targets.values()];
+}
+
+function touches(one: Box, other: Box) {
+    return one.x <= other.x + other.width && other.x <= one.x + one.width && one.y <= other.y + other.height && other.y <= one.y + one.height;
+}
+
+function withBackdrops(areas: Area[], backdrops: readonly Box[]) {
+    const left = [...backdrops];
+    for (let index = 0; index < left.length; index++) {
+        const box = left[index]!;
+        const under = areas.find(area => touches(area.box, box));
+        if (!under) continue;
+        areas.push({ origin: under.origin, box });
+        left.splice(index, 1);
+        index = -1;
+    }
+    return areas;
+}
+
+/** What a screenshot paints over, or the site of a frame it must refuse: one that is reflected, animated, or laid out in elements that could not be inspected. */
+export function paintPlan(scan: Scan, seen: Seen, viewport: { width: number; height: number }): Plan {
+    const { blocked } = scan;
+    if (blocked.kind === 'everywhere') return { kind: 'painted', areas: [{ origin: blocked.origin ?? UNKNOWN_SITE, box: { x: 0, y: 0, ...viewport } }] };
+    const placed = placeAll(scan.root, scan.mainFrameId);
+    const still = (link: Placed) => {
+        const look = seen.looks.get(link.node.backendNodeId);
+        return look !== undefined && look.reflect === 'none' && look.running === 0;
+    };
+    const visible = visibleFrames(blocked);
+    const moving = visible.find(frame => !layoutChain(placed, frame.ownerId)?.every(still));
+    if (moving) return { kind: 'refused', origin: moving.origin ?? UNKNOWN_SITE };
+    return { kind: 'painted', areas: withBackdrops(visible.map(frame => ({ origin: frame.origin ?? UNKNOWN_SITE, box: quadBox(frame.quad) })), seen.backdrops) };
+}
 
 function flatten(tree: CdpFrameTree): FrameRecord[] {
     return [{ id: tree.frame.id, url: tree.frame.url, ...tree.frame.parentId ? { parentId: tree.frame.parentId } : {} }, ...(tree.childFrames ?? []).flatMap(flatten)];
