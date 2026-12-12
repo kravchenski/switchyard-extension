@@ -23,9 +23,9 @@ describe('web_fetch', () => {
         ]);
         expect(fake.confirms).toEqual([]);
         expect(fake.created.every(tab => tab.active === false)).toBe(true);
-        expect(fake.removed).toEqual(expect.arrayContaining([101, 102]));
-        expect(fake.tabs.has(101) || fake.tabs.has(102)).toBe(false);
-        expect(fake.grouped).toEqual(expect.arrayContaining([101, 102]));
+        expect(fake.removed).toEqual(expect.arrayContaining([100, 101]));
+        expect(fake.tabs.has(100) || fake.tabs.has(101)).toBe(false);
+        expect(fake.grouped).toEqual(expect.arrayContaining([100, 101]));
     });
 
     test('asks before opening a url that no search returned, and reports a refusal per page', async () => {
