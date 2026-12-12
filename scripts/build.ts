@@ -6,6 +6,7 @@ const ENTRYPOINTS: Record<string, string> = {
     background: 'src/background/index.ts',
     sidepanel: 'src/sidepanel/main.ts',
     options: 'src/options/main.ts',
+    offscreen: 'src/offscreen/main.ts',
 };
 
 async function build() {

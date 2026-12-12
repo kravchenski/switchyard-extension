@@ -2,7 +2,7 @@ import { classes, cleanText, descendants, findFirst, hasClass, isNode, type Page
 
 export type Recency = 'day' | 'week' | 'month' | 'year';
 export type EngineName = 'google' | 'duckduckgo' | 'bing';
-export type Blocked = 'consent' | 'captcha';
+export type Blocked = 'consent' | 'captcha' | 'javascript';
 
 export interface SearchRequest {
     query: string;
@@ -23,9 +23,14 @@ export interface ParsedPage {
     blocked?: Blocked;
 }
 
+export interface EngineRequest {
+    url: string;
+    form?: Record<string, string>;
+}
+
 export interface Engine {
     name: EngineName;
-    url(request: SearchRequest, now?: number): string;
+    request(request: SearchRequest, now?: number): EngineRequest;
     parse(page: PageDocument): ParsedPage;
 }
 
@@ -42,10 +47,14 @@ function fullQuery({ query, site }: SearchRequest) {
     return domain ? `${query.trim()} site:${domain}` : query.trim();
 }
 
-function searchUrl(base: string, params: Record<string, string | undefined>) {
+function defined(params: Record<string, string | undefined>) {
+    return Object.fromEntries(Object.entries(params).filter((entry): entry is [string, string] => entry[1] !== undefined));
+}
+
+function searchUrl(base: string, params: Record<string, string | undefined>): EngineRequest {
     const url = new URL(base);
-    for (const [key, value] of Object.entries(params)) if (value !== undefined) url.searchParams.set(key, value);
-    return url.href;
+    for (const [key, value] of Object.entries(defined(params))) url.searchParams.set(key, value);
+    return { url: url.href };
 }
 
 function parsedUrl(href: string) {
@@ -148,7 +157,7 @@ function topBlocks(scope: PageNode) {
 
 const google: Engine = {
     name: 'google',
-    url(request) {
+    request(request) {
         return searchUrl('https://www.google.com/search', {
             q: fullQuery(request),
             num: String(request.maxResults),
@@ -175,8 +184,8 @@ const DUCK_HOSTS = /(^|\.)duckduckgo\.com$/;
 
 const duckduckgo: Engine = {
     name: 'duckduckgo',
-    url(request) {
-        return searchUrl('https://html.duckduckgo.com/html/', { q: fullQuery(request), df: request.recency?.[0] });
+    request(request) {
+        return { url: 'https://html.duckduckgo.com/html/', form: defined({ q: fullQuery(request), df: request.recency?.[0] }) };
     },
     parse(page) {
         const candidates: Candidate[] = [];
@@ -218,7 +227,7 @@ function bingFilter(recency: Recency | undefined, now: number) {
 
 const bing: Engine = {
     name: 'bing',
-    url(request, now = Date.now()) {
+    request(request, now = Date.now()) {
         return searchUrl('https://www.bing.com/search', {
             q: fullQuery(request),
             count: String(request.maxResults),
@@ -243,3 +252,15 @@ const bing: Engine = {
 };
 
 export const ENGINES: readonly Engine[] = [google, duckduckgo, bing];
+
+const JAVASCRIPT_NOTICE = /<noscript[^>]*>[\s\S]{0,2000}?(\/enablejs|enable javascript|turn on javascript|javascript is (?:disabled|required))/i;
+
+function needsJavaScript(page: PageDocument, html: string) {
+    return !!parsedUrl(page.url)?.pathname.includes('/enablejs') || JAVASCRIPT_NOTICE.test(html);
+}
+
+export function readResults(engine: Engine, page: PageDocument, html: string): ParsedPage {
+    const parsed = engine.parse(page);
+    if (parsed.results.length || parsed.blocked || !needsJavaScript(page, html)) return parsed;
+    return { results: [], blocked: 'javascript' };
+}

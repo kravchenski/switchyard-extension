@@ -1,15 +1,22 @@
-import { describe, expect, test } from 'bun:test';
-import { pageDocument } from '../src/content/page-tree.ts';
-import { closeSearchTabOfGroup, WEB_TIMEOUTS, webSearch } from '../src/tools/web.ts';
-import { BING_EMPTY, DUCK_CHALLENGE, GOOGLE_CONSENT, GOOGLE_RESULTS, GROUP, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
+import { describe, expect, setSystemTime, test } from 'bun:test';
+import { WEB_TIMEOUTS, webSearch } from '../src/tools/web.ts';
+import { BING_EMPTY, DUCK_CHALLENGE, GOOGLE_CONSENT, GOOGLE_RESULTS, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 
 const registry = new ToolRegistry().register(webSearch);
 
 installFakeBrowser();
 
+const BING_RESULTS = '<ol id="b_results"><li class="b_algo"><h2><a href="https://bing.example/r">Bing result</a></h2><p>Bing snippet</p></li></ol>';
+const DUCK_RESULTS = '<div class="result"><a class="result__a" href="https://duck.example/x">Duck</a><a class="result__snippet">Duck snippet</a></div>';
+const GOOGLE_NEEDS_JS = '<!DOCTYPE html><html><head><title>Google Search</title></head><body><noscript><meta content="0;url=/httpservice/retry/enablejs?sei=abc" http-equiv="refresh"><div style="display:block">Please click <a href="/httpservice/retry/enablejs?sei=abc">here</a> if you are not redirected within a few seconds.</div></noscript><script>var a=1;</script><div>If you\'re having trouble accessing Google Search, please <a href="/search?q=x">click here</a>.</div></body></html>';
+
+function hosts() {
+    return fake.requests.map(request => new URL(request.url).hostname);
+}
+
 describe('web_search', () => {
-    test('searches Google in an inactive tab in the session group and returns organic results', async () => {
+    test('searches Google with a background request carrying the engine cookies and returns organic results', async () => {
         fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
 
         const result = body(await registry.call('web_search', { query: 'tides', max_results: 2, site: 'example', recency: 'week' }, context()));
@@ -22,34 +29,21 @@ describe('web_search', () => {
                 { title: 'Second', url: 'https://two.example/b', snippet: 'Two snippet', site: 'two.example' },
             ],
         });
-        expect(fake.created).toHaveLength(1);
-        expect(fake.created[0]!.active).toBe(false);
-        const url = new URL(fake.created[0]!.url!);
+        expect(fake.requests).toHaveLength(1);
+        const [request] = fake.requests;
+        expect(request!.method).toBe('GET');
+        expect(request!.credentials).toBe('include');
+        const url = new URL(request!.url);
         expect(url.searchParams.get('q')).toBe('tides site:example');
         expect(url.searchParams.get('tbs')).toBe('qdr:w');
-        expect(fake.grouped).toEqual([100]);
-        expect(fake.injected).toEqual([pageDocument]);
         expect(fake.confirms).toEqual([]);
-    });
-
-    test('reuses the same search tab for the next search', async () => {
-        fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
-
-        await registry.call('web_search', { query: 'tides' }, context());
-        const second = body(await registry.call('web_search', { query: 'currents' }, context()));
-
-        expect(second.query).toBe('currents');
-        expect(fake.created).toHaveLength(1);
-        expect(fake.updated).toHaveLength(1);
-        expect(fake.updated[0]!.tabId).toBe(100);
-        expect(new URL(fake.updated[0]!.url!).searchParams.get('q')).toBe('currents');
     });
 
     test('falls through a consent page and a challenge without interacting and says which engine answered', async () => {
         fake.pages = {
             'https://www.google.com/search': GOOGLE_CONSENT,
-            'https://html.duckduckgo.com/html/': DUCK_CHALLENGE,
-            'https://www.bing.com/search': '<ol id="b_results"><li class="b_algo"><h2><a href="https://bing.example/r">Bing result</a></h2><p>Bing snippet</p></li></ol>',
+            'https://html.duckduckgo.com/html/': { body: DUCK_CHALLENGE, status: 202 },
+            'https://www.bing.com/search': BING_RESULTS,
         };
 
         const result = body(await registry.call('web_search', { query: 'tides' }, context()));
@@ -60,28 +54,110 @@ describe('web_search', () => {
             { engine: 'duckduckgo', reason: 'captcha or unusual traffic page' },
         ]);
         expect(result.results).toEqual([{ title: 'Bing result', url: 'https://bing.example/r', snippet: 'Bing snippet', site: 'bing.example' }]);
-        expect(fake.injected.every(func => func === pageDocument)).toBe(true);
-        expect(fake.created).toHaveLength(1);
+        expect(hosts()).toEqual(['www.google.com', 'html.duckduckgo.com', 'www.bing.com']);
+    });
+
+    test('posts the DuckDuckGo form with the query, site and recency', async () => {
+        fake.pages = { 'https://www.google.com/search': GOOGLE_CONSENT, 'https://html.duckduckgo.com/html/': DUCK_RESULTS };
+
+        const result = body(await registry.call('web_search', { query: 'tides', site: 'example.org', recency: 'month' }, context()));
+
+        expect(result.engine).toBe('duckduckgo');
+        const duck = fake.requests[1]!;
+        expect(duck.method).toBe('POST');
+        expect(duck.credentials).toBe('include');
+        expect(Object.fromEntries(new URLSearchParams(duck.body))).toEqual({ q: 'tides site:example.org', df: 'm' });
     });
 
     test('rests an engine that showed a captcha and goes straight to the next one on the following search', async () => {
         fake.pages = {
             'https://www.google.com/search': GOOGLE_CONSENT,
             'https://html.duckduckgo.com/html/': DUCK_CHALLENGE,
-            'https://www.bing.com/search': '<ol id="b_results"><li class="b_algo"><h2><a href="https://bing.example/r">Bing result</a></h2><p>Bing snippet</p></li></ol>',
+            'https://www.bing.com/search': BING_RESULTS,
         };
         await registry.call('web_search', { query: 'tides' }, context());
-        const visited = () => [...fake.created, ...fake.updated].map(entry => new URL(entry.url!).hostname);
-        const before = visited().length;
+        fake.requests = [];
 
         const result = body(await registry.call('web_search', { query: 'currents' }, context()));
 
         expect(result.engine).toBe('bing');
-        expect(visited().slice(before)).toEqual(['www.google.com', 'www.bing.com']);
+        expect(hosts()).toEqual(['www.google.com', 'www.bing.com']);
         expect(result.skipped).toEqual([
             { engine: 'google', reason: 'consent page' },
             { engine: 'duckduckgo', reason: 'resting after a captcha' },
         ]);
+    });
+
+    test('tries a resting engine again once ten minutes have passed', async () => {
+        fake.pages = { 'https://www.google.com/search': GOOGLE_CONSENT, 'https://html.duckduckgo.com/html/': DUCK_CHALLENGE, 'https://www.bing.com/search': BING_RESULTS };
+        const start = Date.now();
+        try {
+            await registry.call('web_search', { query: 'tides' }, context());
+            setSystemTime(start + 9 * 60_000);
+            await registry.call('web_search', { query: 'tides' }, context());
+            setSystemTime(start + 11 * 60_000);
+            fake.requests = [];
+
+            await registry.call('web_search', { query: 'currents' }, context());
+        } finally {
+            setSystemTime();
+        }
+
+        expect(hosts()).toEqual(['www.google.com', 'html.duckduckgo.com', 'www.bing.com']);
+    });
+
+    test('reports and rests Google when it serves only a page that needs JavaScript', async () => {
+        fake.pages = { 'https://www.google.com/search': GOOGLE_NEEDS_JS, 'https://html.duckduckgo.com/html/': DUCK_RESULTS };
+
+        const first = body(await registry.call('web_search', { query: 'tides' }, context()));
+        fake.requests = [];
+        const second = body(await registry.call('web_search', { query: 'currents' }, context()));
+
+        expect(first.engine).toBe('duckduckgo');
+        expect(first.skipped).toEqual([{ engine: 'google', reason: 'needs JavaScript' }]);
+        expect(hosts()).toEqual(['html.duckduckgo.com']);
+        expect(second.skipped).toEqual([{ engine: 'google', reason: 'resting after it needed JavaScript' }]);
+    });
+
+    test('treats a redirect to the Google enable-JavaScript page as needing JavaScript', async () => {
+        fake.pages = {
+            'https://www.google.com/search': { body: '<p>Loading</p>', finalUrl: 'https://www.google.com/httpservice/retry/enablejs?sei=abc' },
+            'https://html.duckduckgo.com/html/': DUCK_RESULTS,
+        };
+
+        const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+
+        expect(result.skipped).toEqual([{ engine: 'google', reason: 'needs JavaScript' }]);
+    });
+
+    test('moves on when an engine cannot be reached', async () => {
+        fake.pages = { 'https://www.google.com/search': { fail: 'Failed to fetch' }, 'https://html.duckduckgo.com/html/': DUCK_RESULTS };
+
+        const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+
+        expect(result.engine).toBe('duckduckgo');
+        expect(result.skipped).toEqual([{ engine: 'google', reason: 'Failed to fetch' }]);
+    });
+
+    test('names the status of an engine that refused the request without a block page', async () => {
+        fake.pages = { 'https://www.google.com/search': GOOGLE_CONSENT, 'https://html.duckduckgo.com/html/': { body: '<title>DuckDuckGo</title><p>Privacy</p>', status: 403 }, 'https://www.bing.com/search': BING_RESULTS };
+
+        const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+
+        expect(result.skipped).toEqual([
+            { engine: 'google', reason: 'consent page' },
+            { engine: 'duckduckgo', reason: 'The search engine answered HTTP 403' },
+        ]);
+    });
+
+    test('gives up on an engine that does not answer in time', async () => {
+        WEB_TIMEOUTS.searchMs = 20;
+        fake.pages = { 'https://www.google.com/search': { hang: true }, 'https://html.duckduckgo.com/html/': DUCK_RESULTS };
+
+        const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+
+        expect(result.engine).toBe('duckduckgo');
+        expect(result.skipped).toEqual([{ engine: 'google', reason: 'The search engine did not answer in time' }]);
     });
 
     test('fails with every engine named when none answered', async () => {
@@ -98,82 +174,41 @@ describe('web_search', () => {
         expect(message).toContain('bing: no results');
     });
 
-    test('rejects an empty query and out-of-range counts before opening anything', async () => {
+    test('rejects an empty query and out-of-range counts before requesting anything', async () => {
         expect(errorText(await registry.call('web_search', { query: '  ' }, context()))).toContain('query');
         expect(errorText(await registry.call('web_search', { query: 'x', max_results: 50 }, context()))).toContain('max_results');
-        expect(fake.created).toEqual([]);
+        expect(fake.requests).toEqual([]);
     });
 
-    test('opens a new search tab when the old one was closed', async () => {
-        fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
-        await registry.call('web_search', { query: 'tides' }, context());
-        await chrome.tabs.remove(100);
+    test('lists each result once and no skipped engines when Google answers', async () => {
+        fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS.replace('</div>\n    </div>', '</div>\n<div class="MjjYud"><div class="g"><a href="https://one.example/a#top"><h3>First again</h3></a></div></div></div>') };
 
-        await registry.call('web_search', { query: 'currents' }, context());
+        const result = body(await registry.call('web_search', { query: 'tides' }, context()));
 
-        expect(fake.created).toHaveLength(2);
-    });
-
-    test('closes the search tab when its session group goes away', async () => {
-        fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
-        await registry.call('web_search', { query: 'tides' }, context());
-
-        await closeSearchTabOfGroup(GROUP + 1);
-        expect(fake.removed).toEqual([]);
-        await closeSearchTabOfGroup(GROUP);
-        expect(fake.removed).toEqual([100]);
+        expect(Object.keys(result)).toEqual(['engine', 'query', 'results']);
+        expect(result.results.map((entry: { url: string }) => entry.url)).toEqual(['https://one.example/a', 'https://two.example/b', 'https://three.example/c']);
     });
 });
 
+describe('stopping a search', () => {
+    test('requests nothing when the agent was already stopped', async () => {
+        const controller = new AbortController();
+        controller.abort();
 
-test('moves on to the next engine when the search tab is closed while loading', async () => {
-    fake.closedWhileLoading = ['https://www.google.com/'];
-    fake.pages = { 'https://html.duckduckgo.com/html/': '<div class="result"><a class="result__a" href="https://duck.example/x">Duck</a></div>' };
+        const message = errorText(await registry.call('web_search', { query: 'tides' }, { ...context(), signal: controller.signal }));
 
-    const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+        expect(message).toContain('The search was stopped');
+        expect(fake.requests).toEqual([]);
+    });
 
-    expect(result.engine).toBe('duckduckgo');
-    expect(result.skipped).toEqual([{ engine: 'google', reason: 'The tab was closed before the page loaded' }]);
-    expect(fake.created).toHaveLength(2);
-});
+    test('aborts the request in flight and tries no other engine', async () => {
+        const controller = new AbortController();
+        fake.pages = { 'https://www.google.com/search': { hang: true }, 'https://html.duckduckgo.com/html/': DUCK_RESULTS };
+        fake.onFetch = () => setTimeout(() => controller.abort(), 5);
 
-test('a search that Google answers lists no skipped engines', async () => {
-    fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
+        const message = errorText(await registry.call('web_search', { query: 'tides' }, { ...context(), signal: controller.signal }));
 
-    const result = body(await registry.call('web_search', { query: 'tides' }, context()));
-
-    expect(Object.keys(result)).toEqual(['engine', 'query', 'results']);
-    expect(result.results).toHaveLength(3);
-});
-
-test('waits for the reused tab to reach the new search url instead of reading the previous results', async () => {
-    const results = (name: string) => `<div id="rso"><div class="g"><a href="https://${name}.example/"><h3>${name}</h3></a></div></div>`;
-    fake.pages = { 'https://www.google.com/search?q=tides': results('tides'), 'https://www.google.com/search?q=currents': results('currents') };
-    await registry.call('web_search', { query: 'tides' }, context());
-    fake.staleCompleteOnUpdate = true;
-
-    const second = body(await registry.call('web_search', { query: 'currents' }, context()));
-
-    expect(second.results.map((result: { title: string }) => result.title)).toEqual(['currents']);
-});
-
-test('ignores the previous results page rewriting its own url while the next search loads', async () => {
-    const results = (name: string) => `<div id="rso"><div class="g"><a href="https://${name}.example/"><h3>${name}</h3></a></div></div>`;
-    fake.pages = { 'https://www.google.com/search?q=tides': results('tides'), 'https://www.google.com/search?q=currents': results('currents') };
-    await registry.call('web_search', { query: 'tides' }, context());
-    fake.oldPageRewritesUrl = true;
-
-    const second = body(await registry.call('web_search', { query: 'currents' }, context()));
-
-    expect(second.results.map((result: { title: string }) => result.title)).toEqual(['currents']);
-});
-
-test('reads whatever the search page shows once the load timeout passes', async () => {
-    WEB_TIMEOUTS.loadMs = 20;
-    fake.neverLoading = ['https://www.google.com/'];
-    fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
-
-    const result = body(await registry.call('web_search', { query: 'tides' }, context()));
-
-    expect(result.engine).toBe('google');
+        expect(message).toContain('The search was stopped');
+        expect(hosts()).toEqual(['www.google.com']);
+    });
 });

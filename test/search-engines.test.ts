@@ -12,7 +12,7 @@ describe('search urls', () => {
     });
 
     test('Google gets the site filter in the query, the result count and the recency filter', () => {
-        const url = new URL(engine('google').url({ query: 'tide tables', maxResults: 12, site: 'noaa.gov', recency: 'week' }));
+        const url = new URL(engine('google').request({ query: 'tide tables', maxResults: 12, site: 'noaa.gov', recency: 'week' }).url);
         expect(url.origin + url.pathname).toBe('https://www.google.com/search');
         expect(url.searchParams.get('q')).toBe('tide tables site:noaa.gov');
         expect(url.searchParams.get('num')).toBe('12');
@@ -20,17 +20,16 @@ describe('search urls', () => {
     });
 
     test('Google without filters sends only the query and count', () => {
-        const url = new URL(engine('google').url({ query: 'tides', maxResults: 8 }));
+        const url = new URL(engine('google').request({ query: 'tides', maxResults: 8 }).url);
         expect(url.searchParams.get('q')).toBe('tides');
         expect(url.searchParams.has('tbs')).toBe(false);
     });
 
     test('DuckDuckGo HTML and Bing get their own recency parameters', () => {
-        const duck = new URL(engine('duckduckgo').url({ query: 'tides', maxResults: 8, recency: 'day', site: 'example.org' }));
-        expect(duck.origin + duck.pathname).toBe('https://html.duckduckgo.com/html/');
-        expect(duck.searchParams.get('q')).toBe('tides site:example.org');
-        expect(duck.searchParams.get('df')).toBe('d');
-        const bing = new URL(engine('bing').url({ query: 'tides', maxResults: 8, recency: 'month' }));
+        const duck = engine('duckduckgo').request({ query: 'tides', maxResults: 8, recency: 'day', site: 'example.org' });
+        expect(duck).toEqual({ url: 'https://html.duckduckgo.com/html/', form: { q: 'tides site:example.org', df: 'd' } });
+        expect(engine('duckduckgo').request({ query: 'tides', maxResults: 8 }).form).toEqual({ q: 'tides' });
+        const bing = new URL(engine('bing').request({ query: 'tides', maxResults: 8, recency: 'month' }).url);
         expect(bing.origin + bing.pathname).toBe('https://www.bing.com/search');
         expect(bing.searchParams.get('filters')).toBe('ex1:"ez3"');
     });
@@ -177,13 +176,13 @@ describe('Bing results page', () => {
 
 describe('edge cases', () => {
     test('a site filter given as a url is reduced to its host', () => {
-        const url = new URL(engine('google').url({ query: ' tides ', maxResults: 8, site: 'https://www.noaa.gov/' }));
+        const url = new URL(engine('google').request({ query: ' tides ', maxResults: 8, site: 'https://www.noaa.gov/' }).url);
         expect(url.searchParams.get('q')).toBe('tides site:www.noaa.gov');
     });
 
     test('Bing asks for the last 365 days when the recency is a year', () => {
         const now = Date.UTC(2026, 0, 2);
-        const url = new URL(engine('bing').url({ query: 'tides', maxResults: 8, recency: 'year' }, now));
+        const url = new URL(engine('bing').request({ query: 'tides', maxResults: 8, recency: 'year' }, now).url);
         const today = Math.floor(now / 86_400_000);
         expect(url.searchParams.get('filters')).toBe(`ex1:"ez5_${today - 365}_${today}"`);
         expect(url.searchParams.get('count')).toBe('8');

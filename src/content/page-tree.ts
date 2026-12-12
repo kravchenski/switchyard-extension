@@ -13,15 +13,21 @@ export interface PageDocument {
     root: PageNode;
 }
 
-export function pageDocument(limits = { maxNodes: 40_000, maxChars: 2_000_000 }): PageDocument {
+export function pageDocument(limits = { maxNodes: 40_000, maxChars: 2_000_000 }, source: Document = document, url = source.URL): PageDocument {
     const skipped = new Set(['script', 'style', 'noscript', 'template', 'svg', 'canvas', 'iframe', 'object', 'embed', 'head', 'link', 'meta', 'img', 'picture', 'video', 'audio', 'source', 'input', 'select', 'textarea', 'button', 'math']);
     const kept = ['id', 'class', 'role', 'href', 'action', 'aria-label', 'aria-level', 'datetime', 'itemprop', 'rel', 'data-initq', 'data-text-ad', 'data-testid'];
     let nodes = 0;
     let chars = 0;
     const hidden = (element: Element) => {
         if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true') return true;
-        const style = getComputedStyle(element);
-        return style.display === 'none' || style.visibility === 'hidden';
+        const inline = element instanceof HTMLElement ? element.style : undefined;
+        if (inline?.display === 'none' || inline?.visibility === 'hidden') return true;
+        try {
+            const style = getComputedStyle(element);
+            return style.display === 'none' || style.visibility === 'hidden';
+        } catch {
+            return false;
+        }
     };
     const visit = (element: Element): PageNode => {
         nodes += 1;
@@ -46,12 +52,12 @@ export function pageDocument(limits = { maxNodes: 40_000, maxChars: 2_000_000 })
         return { tag: element.localName, attrs, children };
     };
     const meta: Record<string, string> = {};
-    for (const element of document.querySelectorAll('meta[content]')) {
+    for (const element of source.querySelectorAll('meta[content]')) {
         const key = (element.getAttribute('property') ?? element.getAttribute('name') ?? element.getAttribute('itemprop') ?? '').toLowerCase();
         const content = element.getAttribute('content')?.trim();
         if (key && content && !(key in meta)) meta[key] = content;
     }
-    return { url: location.href, title: document.title, meta, root: visit(document.body ?? document.documentElement) };
+    return { url, title: source.title, meta, root: visit(source.body ?? source.documentElement) };
 }
 
 export function isNode(child: PageChild): child is PageNode {
