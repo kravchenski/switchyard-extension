@@ -1,5 +1,7 @@
+type JsonType = 'object' | 'string' | 'number' | 'integer' | 'boolean' | 'array';
+
 export type JsonSchema = {
-    type?: 'object' | 'string' | 'number' | 'integer' | 'boolean' | 'array';
+    type?: JsonType | readonly JsonType[];
     description?: string;
     properties?: Record<string, JsonSchema>;
     required?: string[];
@@ -70,6 +72,10 @@ export function json(value: unknown): ToolResult {
 
 export function validate(schema: JsonSchema, value: unknown, path = 'args'): string[] {
     if (value === undefined) return [];
+    if (Array.isArray(schema.type)) {
+        const fits = schema.type.some(type => !validate({ ...schema, type }, value, path).length);
+        return fits ? [] : [`${path} must be ${schema.type.join(' or ')}`];
+    }
     const errors: string[] = [];
     switch (schema.type) {
         case 'object': {

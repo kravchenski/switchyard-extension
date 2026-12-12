@@ -2,6 +2,7 @@ import { askUser } from '../tools/ask.ts';
 import { useSkill } from '../tools/skills.ts';
 import { createFile, uploadFile } from '../tools/files.ts';
 import { computer } from '../tools/computer.ts';
+import { formInput } from '../tools/form.ts';
 import { PAGE_TOOLS } from '../tools/page.ts';
 import { ToolError, ToolRegistry, type AskRequest, type ConfirmRequest, type ToolContext } from '../tools/registry.ts';
 import { TAB_TOOLS } from '../tools/tabs.ts';
@@ -16,7 +17,7 @@ import { bridgeDecision } from './permissions.ts';
 import { setPanelRunning, watchTabs } from './presence.ts';
 import { adoptActiveTab, resolveTab, sessionGroupId } from './session.ts';
 
-export const tools = new ToolRegistry().register(...TAB_TOOLS, computer, ...PAGE_TOOLS, uploadFile, createFile, askUser, useSkill);
+export const tools = new ToolRegistry().register(...TAB_TOOLS, computer, ...PAGE_TOOLS, formInput, uploadFile, createFile, askUser, useSkill);
 
 
 const pendingAnswers = new Map<string, (text: string) => void>();
