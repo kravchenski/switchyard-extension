@@ -172,19 +172,25 @@ describe('Agent', () => {
 });
 
 describe('SYSTEM_PROMPT', () => {
-    const tools = ['tabs_context', 'tabs_create', 'tabs_close', 'navigate', 'computer', 'read_page', 'find', 'form_input', 'get_page_text', 'browser_batch', 'upload_file', 'create_file', 'ask_user', 'use_skill'];
+    const tools = ['tabs_context', 'tabs_create', 'tabs_close', 'navigate', 'computer', 'read_page', 'find', 'form_input', 'get_page_text', 'browser_batch', 'upload_file', 'create_file', 'ask_user', 'use_skill', 'web_search', 'web_fetch'];
 
-    test('names only tools the agent has, plus web_search', () => {
+    test('names only tools the agent has', () => {
         const named = new Set(SYSTEM_PROMPT.match(/\b[a-z]+(?:_[a-z]+)+\b/g));
         const params = ['action_summary', 'ref_id', 'max_chars'];
-        expect([...named].filter(name => !tools.includes(name) && !params.includes(name) && name !== 'web_search')).toEqual([]);
-        expect(named.has('web_search')).toBe(true);
+        expect([...named].filter(name => !tools.includes(name) && !params.includes(name))).toEqual([]);
     });
 
-    test('starts with tabs_context and works in its own tabs', () => {
+    test('reads the web through web_search and web_fetch instead of tabs', () => {
+        expect(SYSTEM_PROMPT.indexOf('web_search')).toBeLessThan(SYSTEM_PROMPT.indexOf('tabs_context'));
+        expect(SYSTEM_PROMPT).toContain('web_fetch');
+        expect(SYSTEM_PROMPT).toMatch(/open no tabs/);
+    });
+
+    test('starts with tabs_context and keeps to one tab of its own', () => {
         expect(SYSTEM_PROMPT.indexOf('tabs_context')).toBeLessThan(SYSTEM_PROMPT.indexOf('read_page'));
         expect(SYSTEM_PROMPT).toContain('tabs_close');
-        expect(SYSTEM_PROMPT).toMatch(/own tab/);
+        expect(SYSTEM_PROMPT).toMatch(/Work in one tab/);
+        expect(SYSTEM_PROMPT).toMatch(/At most 3/);
     });
 
     test('keeps the safety rules', () => {
