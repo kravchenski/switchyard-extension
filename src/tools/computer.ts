@@ -157,6 +157,7 @@ export const computer: Tool = {
         'hover (coordinate or ref); left_click_drag (start_coordinate to coordinate);',
         'screenshot (the viewport; reports its size); zoom (region [x0, y0, x1, y1] at full resolution); wait (duration seconds, up to 10).',
         'Prefer refs from read_page or find; take a screenshot before clicking by coordinate.',
+        'Every action except wait needs the site approved by the user, asked once per site.',
     ].join(' '),
     inputSchema: {
         type: 'object',

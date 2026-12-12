@@ -68,7 +68,7 @@ export const tabsContext: Tool = {
 
 export const tabsCreate: Tool = {
     name: 'tabs_create',
-    description: 'Open a new tab in the session group and make it current. Tabs you open are yours to close with tabs_close when the task is done.',
+    description: 'Open a new tab in the session group and make it current. Tabs you open are yours to close with tabs_close when the task is done. If the page redirects to another site, the user is asked about that site and the tab is closed when they decline.',
     inputSchema: {
         type: 'object',
         properties: { url: { type: 'string', description: 'Address to open; https is assumed when the protocol is missing. Defaults to a blank tab.' } },
@@ -110,13 +110,13 @@ export const tabsClose: Tool = {
 
 export const navigate: Tool = {
     name: 'navigate',
-    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result.',
+    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result. If the page redirects to another site, the user is asked about that site and the tab goes back when they decline.',
     inputSchema: {
         type: 'object',
         properties: {
             url: { type: 'string', description: 'Address to open (https is assumed when the protocol is missing), or "back" / "forward".' },
             tabId,
-            force: { type: 'boolean', description: 'Leave the page even if it asks to confirm leaving (unsaved changes). Only after the user agreed.' },
+            force: { type: 'boolean', description: 'Leave the page even if it asks to confirm leaving (unsaved changes). The user is asked every time before the changes are discarded.' },
         },
         required: ['url'],
     },
