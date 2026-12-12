@@ -13,10 +13,12 @@ const BARE_ACTIONS = new Set(['left_click_drag', 'zoom', 'screenshot']);
 const TOOL_VERBS: Record<string, string> = {
     navigate: 'Open', read_page: 'Read page', find: 'Find', get_page_text: 'Read text',
     tabs_context: 'Check tabs', tabs_create: 'New tab', tabs_close: 'Close tabs', form_input: 'Set',
-    browser_batch: 'Run', upload_file: 'Upload', create_file: 'Create file', ask_user: 'Ask', use_skill: 'Use skill',
+    browser_batch: 'Run', web_search: 'Searched the web', upload_file: 'Upload', create_file: 'Create file', ask_user: 'Ask', use_skill: 'Use skill',
 };
 
 const QUIET_TOOLS = new Set(['read_page', 'get_page_text', 'tabs_context', 'tabs_close']);
+
+const WEB_VERBS = new Set(['Searched the web', 'Read']);
 
 function sentence(name: string) {
     const words = name.replace(/_/g, ' ').trim();
@@ -59,8 +61,23 @@ function toolDetail(name: string, args: Parsed) {
     return key === 'url' ? shortUrl(value) : value;
 }
 
+function host(value: string) {
+    try {
+        return new URL(value).host.replace(/^www\./, '');
+    } catch {
+        return value;
+    }
+}
+
+function readLabel(urls: unknown) {
+    const list = Array.isArray(urls) ? urls.filter((url): url is string => typeof url === 'string') : [];
+    if (!list.length) return 'Read';
+    return joined('Read', list.length === 1 ? host(list[0]!) : `${list.length} pages`);
+}
+
 function toolLabel(name: string, args: Parsed) {
     if (name === 'navigate' && (args.url === 'back' || args.url === 'forward')) return `Go ${args.url}`;
+    if (name === 'web_fetch') return readLabel(args.urls);
     return joined(TOOL_VERBS[name] ?? sentence(name), toolDetail(name, args));
 }
 
@@ -86,6 +103,7 @@ export function stepLabel(name: string, args: string) {
 }
 
 export function stepsTitle(verbs: string[]) {
+    if (verbs.length && verbs.every(verb => WEB_VERBS.has(verb))) return `Searched the web · ${verbs.length} steps`;
     const unique = [...new Set(verbs.map(verb => verb.toLowerCase()))];
     return `${sentence(unique.join(', '))} · ${verbs.length} steps`;
 }

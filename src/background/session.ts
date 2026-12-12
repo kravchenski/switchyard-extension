@@ -63,7 +63,7 @@ export async function workTab(tabId: number | undefined, context: Pick<ToolConte
     return tab;
 }
 
-async function sessionGroupId() {
+export async function sessionGroupId() {
     const { groupId } = await readState();
     if (groupId === undefined) return undefined;
     try {
@@ -110,7 +110,7 @@ export async function forgetTabs(tabIds: number[]) {
 }
 
 /** Puts tabs into the session's "Switchyard" group, creating the group on first use. */
-async function addToSessionGroup(tabIds: number[]) {
+export async function addToSessionGroup(tabIds: number[]) {
     if (!tabIds.length) return undefined;
     const groupId = await sessionGroupId();
     if (groupId !== undefined) {
