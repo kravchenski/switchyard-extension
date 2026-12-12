@@ -1,5 +1,5 @@
 import { describe, expect, setSystemTime, test } from 'bun:test';
-import { WEB_IO, WEB_TIMEOUTS, webSearch } from '../src/tools/web.ts';
+import { EXA_OBJECTIVE, WEB_IO, WEB_TIMEOUTS, webSearch } from '../src/tools/web.ts';
 import { ToolError } from '../src/tools/registry.ts';
 import { BING_EMPTY, DUCK_CHALLENGE, EXA_OFF, GOOGLE_CONSENT, GOOGLE_RESULTS, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
@@ -43,7 +43,7 @@ describe('web_search through Exa', () => {
             ['https://en.wikipedia.org/wiki/Tide', 'reference'],
         ]);
         expect(result.results[0].published).toBe('2026-12-01');
-        expect(calls).toEqual([{ tool: 'web_search_exa', args: { query: 'tides', numResults: 4 } }]);
+        expect(calls).toEqual([{ tool: 'web_search_exa', args: { query: 'tides', numResults: 4, objective: EXA_OBJECTIVE } }]);
         expect(fake.requests).toEqual([]);
     });
 

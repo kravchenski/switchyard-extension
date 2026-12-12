@@ -42,6 +42,7 @@ export const WEB_IO = {
 const THIN_PAGE_CHARS = 400;
 const RECENCY_DAYS: Record<Recency, number> = { day: 1, week: 7, month: 31, year: 366 };
 const EXA_LIMIT_REST = 'resting after its free limit';
+export const EXA_OBJECTIVE = 'Find authoritative, verifiable sources: official institutions, museums, encyclopedias, academic works, standards and reputable news. Avoid sensational, paranormal, content-farm and user-generated sites.';
 const MAX_PARALLEL_PAGES = 4;
 const MAX_URLS = 6;
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
@@ -123,7 +124,7 @@ function recentEnough(published: string | undefined, recency: Recency | undefine
 async function searchExa(request: SearchRequest, stop: AbortSignal | undefined): Promise<ExaResult[]> {
     const query = request.site ? `${request.query} site:${request.site}` : request.query;
     const text = await withDeadline(WEB_TIMEOUTS.searchMs, stop, 'Exa did not answer in time', signal =>
-        WEB_IO.exa('web_search_exa', { query, numResults: Math.min(20, request.maxResults * 2) }, signal));
+        WEB_IO.exa('web_search_exa', { query, numResults: Math.min(20, request.maxResults * 2), objective: EXA_OBJECTIVE }, signal));
     return parseExaResults(text).filter(result => fromSite(result.url, request.site) && recentEnough(result.published, request.recency));
 }
 
