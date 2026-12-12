@@ -160,7 +160,7 @@ bun run ci         # typecheck, tests and build
 CI runs typecheck, tests and build on every push to `master` and on pull requests, and uploads `dist/` as an artifact. Release runs on a `v*` tag: it checks that the tag matches `package.json` and `static/manifest.json`, then attaches a zipped `dist/` to a GitHub release.
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git tag v1.0.0 && git push origin v1.0.0
 ```
 
 ## License

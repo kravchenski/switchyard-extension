@@ -1,22 +1,16 @@
 type Parsed = Record<string, unknown>;
 
-const TELLING_ARGS = ['url', 'text', 'query', 'filePath', 'file', 'name', 'question', 'skill', 'ref'];
-
 const COMPUTER_VERBS: Record<string, string> = {
-    left_click: 'Click', right_click: 'Right-click', double_click: 'Double-click', triple_click: 'Triple-click',
-    type: 'Type', key: 'Press', scroll: 'Scroll', scroll_to: 'Scroll to', hover: 'Hover',
-    left_click_drag: 'Drag', screenshot: 'Screenshot', zoom: 'Zoom', wait: 'Wait',
+    left_click: 'Clicked', right_click: 'Right-clicked', double_click: 'Double-clicked', triple_click: 'Triple-clicked',
+    type: 'Typed', key: 'Pressed', scroll: 'Scrolled', scroll_to: 'Scrolled', hover: 'Hovered',
+    left_click_drag: 'Dragged', screenshot: 'Captured page', zoom: 'Zoomed in', wait: 'Waited',
 };
-
-const BARE_ACTIONS = new Set(['left_click_drag', 'zoom', 'screenshot']);
 
 const TOOL_VERBS: Record<string, string> = {
-    navigate: 'Open', read_page: 'Read page', find: 'Find', get_page_text: 'Read text',
-    tabs_context: 'Check tabs', tabs_create: 'New tab', tabs_close: 'Close tabs', form_input: 'Set',
-    browser_batch: 'Run', web_search: 'Searched the web', upload_file: 'Upload', create_file: 'Create file', ask_user: 'Ask', use_skill: 'Use skill',
+    navigate: 'Opened', read_page: 'Read page', find: 'Found', get_page_text: 'Read text',
+    tabs_context: 'Checked tabs', tabs_create: 'Opened new tab', tabs_close: 'Closed tabs', form_input: 'Filled in a field',
+    browser_batch: 'Ran', web_search: 'Searched the web', upload_file: 'Uploaded', create_file: 'Created', ask_user: 'Asked', use_skill: 'Used skill',
 };
-
-const QUIET_TOOLS = new Set(['read_page', 'get_page_text', 'tabs_context', 'tabs_close']);
 
 const WEB_VERBS = new Set(['Searched the web', 'Read']);
 
@@ -38,27 +32,51 @@ function joined(verb: string, detail: string | undefined) {
     return detail ? `${verb}  ${detail}` : verb;
 }
 
+function plural(count: number, noun: string) {
+    return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+function text(value: unknown) {
+    return typeof value === 'string' && value ? value : undefined;
+}
+
 function computerDetail(args: Parsed) {
-    if (args.action === 'wait') return typeof args.duration === 'number' ? `${args.duration} s` : undefined;
-    if (args.action === 'scroll') return typeof args.scroll_direction === 'string' ? args.scroll_direction : undefined;
-    if (typeof args.text === 'string') return args.text;
-    if (typeof args.ref === 'string') return args.ref;
-    return Array.isArray(args.coordinate) ? args.coordinate.join(', ') : undefined;
+    if (args.action === 'wait') return typeof args.duration === 'number' ? plural(args.duration, 'second') : undefined;
+    if (args.action === 'scroll') return text(args.scroll_direction);
+    if (args.action === 'key') return text(args.text);
+    return undefined;
 }
 
 function computerLabel(args: Parsed) {
-    const verb = COMPUTER_VERBS[String(args.action)] ?? 'Computer';
-    return BARE_ACTIONS.has(String(args.action)) ? verb : joined(verb, computerDetail(args));
+    return joined(COMPUTER_VERBS[String(args.action)] ?? 'Computer', computerDetail(args));
+}
+
+function fileName(value: string | undefined) {
+    return value?.split(/[\\/]/).pop();
 }
 
 function toolDetail(name: string, args: Parsed) {
-    if (QUIET_TOOLS.has(name)) return undefined;
-    if (name === 'form_input') return typeof args.ref === 'string' ? args.ref : undefined;
-    if (name === 'browser_batch') return Array.isArray(args.actions) ? `${args.actions.length} actions` : undefined;
-    const key = TELLING_ARGS.find(key => typeof args[key] === 'string' && args[key]);
-    if (!key) return undefined;
-    const value = String(args[key]);
-    return key === 'url' ? shortUrl(value) : value;
+    switch (name) {
+        case 'navigate':
+        case 'tabs_create':
+            return text(args.url) && shortUrl(String(args.url));
+        case 'find':
+            return text(args.query) && `\u201c${args.query}\u201d`;
+        case 'browser_batch':
+            return Array.isArray(args.actions) ? plural(args.actions.length, 'action') : undefined;
+        case 'upload_file':
+            return fileName(text(args.filePath) ?? text(args.file));
+        case 'create_file':
+            return fileName(text(args.name) ?? text(args.filePath));
+        case 'web_search':
+            return text(args.query);
+        case 'ask_user':
+            return text(args.question);
+        case 'use_skill':
+            return text(args.name) ?? text(args.skill);
+        default:
+            return undefined;
+    }
 }
 
 function host(value: string) {
@@ -76,7 +94,7 @@ function readLabel(urls: unknown) {
 }
 
 function toolLabel(name: string, args: Parsed) {
-    if (name === 'navigate' && (args.url === 'back' || args.url === 'forward')) return `Go ${args.url}`;
+    if (name === 'navigate' && (args.url === 'back' || args.url === 'forward')) return `Went ${args.url}`;
     if (name === 'web_fetch') return readLabel(args.urls);
     return joined(TOOL_VERBS[name] ?? sentence(name), toolDetail(name, args));
 }
@@ -103,7 +121,6 @@ export function stepLabel(name: string, args: string) {
 }
 
 export function stepsTitle(verbs: string[]) {
-    if (verbs.length && verbs.every(verb => WEB_VERBS.has(verb))) return `Searched the web · ${verbs.length} steps`;
-    const unique = [...new Set(verbs.map(verb => verb.toLowerCase()))];
-    return `${sentence(unique.join(', '))} · ${verbs.length} steps`;
+    const what = verbs.length && verbs.every(verb => WEB_VERBS.has(verb)) ? 'Searched the web' : 'Used the browser';
+    return `${what} (${plural(verbs.length, 'action')})`;
 }

@@ -187,7 +187,17 @@ function render(event: AgentEvent) {
             details.classList.toggle('failed', event.isError);
             const result = document.createElement('pre');
             result.textContent = event.text;
-            details.append(result, ...images(event.images));
+            const shots = images(event.images);
+            if (shots.length) {
+                const thumb = shots[0]!.cloneNode() as HTMLImageElement;
+                thumb.className = 'step-thumb';
+                thumb.alt = '';
+                details.querySelector('summary')!.insertBefore(thumb, details.querySelector('summary .chevron'));
+                details.querySelector('pre')!.before(...shots);
+                details.append(result);
+            } else {
+                details.append(result);
+            }
             break;
         }
         case 'error':
