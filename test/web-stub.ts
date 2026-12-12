@@ -41,10 +41,14 @@ interface FakeBrowser {
     maxInFlight: number;
     confirms: ConfirmRequest[];
     approve: boolean;
+    dns: Record<string, string[] | 'fail' | 'hang'>;
+    lookups: string[];
 }
 
+export const PUBLIC_IP = '93.184.215.14';
+
 function freshBrowser(): FakeBrowser {
-    return { pages: {}, requests: [], tabCalls: [], onFetch: undefined, inFlight: 0, maxInFlight: 0, confirms: [], approve: true };
+    return { pages: {}, requests: [], tabCalls: [], onFetch: undefined, inFlight: 0, maxInFlight: 0, confirms: [], approve: true, dns: {}, lookups: [] };
 }
 
 export const fake: FakeBrowser = freshBrowser();
@@ -57,6 +61,14 @@ function responseFor(url: string): FakeResponse {
     const key = Object.keys(fake.pages).filter(prefix => url.startsWith(prefix)).sort((a, b) => b.length - a.length)[0];
     const page = key === undefined ? '<title>Blank</title>' : fake.pages[key]!;
     return typeof page === 'string' ? { body: page } : page;
+}
+
+async function fakeResolve(host: string) {
+    fake.lookups.push(host);
+    const answer = fake.dns[host] ?? [PUBLIC_IP];
+    if (answer === 'fail') throw new Error('The DNS lookup answered HTTP 503');
+    if (answer === 'hang') return new Promise<string[]>(() => undefined);
+    return answer;
 }
 
 async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
@@ -120,6 +132,7 @@ export function installFakeBrowser() {
     beforeEach(() => {
         Object.assign(fake, freshBrowser());
         WEB_IO.fetch = fakeFetch;
+        WEB_IO.resolve = fakeResolve;
         WEB_IO.parse = async (html, url) => parseHtml(html, url);
         WEB_IO.exa = async () => { throw new Error(EXA_OFF.reason); };
         const store: Record<string, unknown> = {};

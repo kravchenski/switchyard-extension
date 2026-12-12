@@ -2,12 +2,13 @@ import { extractArticle } from '../content/article.ts';
 import { ensureUrlAllowed } from '../background/permissions.ts';
 import { parseInOffscreen } from '../background/offscreen.ts';
 import { ENGINES, readResults, type Blocked, type Engine, type ParsedPage, type Recency, type SearchRequest } from './search-engines.ts';
-import { HTML_ACCEPT, isPrivateAddress, MAX_BODY_BYTES, mediaType, readText, withDeadline } from './http.ts';
+import { HTML_ACCEPT, STOPPED, isIpAddress, isPrivateAddress, isPrivateIp, MAX_BODY_BYTES, mediaType, readText, withDeadline } from './http.ts';
 import { json, ToolError, type Tool, type ToolContext } from './registry.ts';
 import { callExa, parseExaPage, parseExaResults, type ExaResult } from './exa.ts';
 import { rankBySource } from './source-trust.ts';
 import { loadSettings } from '../shared/settings.ts';
 import { navigationUrl } from './tabs.ts';
+import { resolveHost } from './dns.ts';
 
 interface FetchedPage {
     url: string;
@@ -17,11 +18,11 @@ interface FetchedPage {
     error?: string;
 }
 
-interface FetchPlan {
-    url: string;
-    target?: string;
-    error?: string;
-}
+type Route = 'direct' | 'exa';
+
+type FetchPlan = { url: string; target: string; route: Route } | { url: string; error: string };
+
+type Lookups = Map<string, Promise<Route>>;
 
 type EngineName = Engine['name'] | 'exa';
 
@@ -32,10 +33,11 @@ interface Skipped {
 
 const SEARCH_URLS_KEY = 'webSearchUrls';
 const MAX_REMEMBERED_URLS = 500;
-export const WEB_TIMEOUTS = { searchMs: 10_000, directMs: 6_000, fetchMs: 15_000 };
+export const WEB_TIMEOUTS = { searchMs: 10_000, directMs: 6_000, fetchMs: 15_000, dnsMs: 2_000 };
 export const WEB_IO = {
     fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
     parse: (html: string, url: string) => parseInOffscreen(html, url),
+    resolve: (host: string, signal?: AbortSignal) => resolveHost(host, (input, init) => fetch(input, init), signal),
     exa: async (tool: string, args: Record<string, unknown>, signal?: AbortSignal) =>
         callExa(tool, args, { fetch: (input, init) => fetch(input, init), apiKey: (await loadSettings()).exaApiKey || undefined, signal }),
 };
@@ -49,6 +51,7 @@ const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 const TEXT_TYPES = new Set(['text/plain', 'text/markdown', 'application/json', 'text/csv']);
 const PRIVATE_ADDRESS = 'Switchyard does not read local or private network addresses';
 const REDIRECTS = 'The page redirects to another address';
+const NOT_LOOKED_UP = 'The address could not be looked up, and Exa could not read it';
 const BLOCKED_REASONS: Record<Blocked, string> = { consent: 'consent page', captcha: 'captcha or unusual traffic page', javascript: 'needs JavaScript' };
 const REST_REASONS: Partial<Record<Blocked, string>> = { captcha: 'resting after a captcha', javascript: 'resting after it needed JavaScript' };
 const RESTING_KEY = 'restingEngines';
@@ -215,13 +218,32 @@ function refusePrivate(url: string) {
     if (isPrivateAddress(url)) throw new ToolError(PRIVATE_ADDRESS);
 }
 
-async function planFetch(url: string, context: ToolContext): Promise<FetchPlan> {
+async function lookUp(host: string, stop: AbortSignal | undefined): Promise<Route> {
+    const addresses = await withDeadline(WEB_TIMEOUTS.dnsMs, stop, 'The DNS lookup did not answer in time', signal => WEB_IO.resolve(host, signal))
+        .catch((error: unknown) => {
+            if (stop?.aborted) throw error;
+            return [];
+        });
+    if (addresses.some(isPrivateIp)) throw new ToolError(PRIVATE_ADDRESS);
+    return addresses.length ? 'direct' : 'exa';
+}
+
+function routeFor(target: string, lookups: Lookups, stop: AbortSignal | undefined) {
+    const host = new URL(target).hostname;
+    if (isIpAddress(host)) return Promise.resolve<Route>('direct');
+    const route = lookups.get(host) ?? lookUp(host, stop);
+    lookups.set(host, route);
+    return route;
+}
+
+async function planFetch(url: string, lookups: Lookups, context: ToolContext): Promise<FetchPlan> {
     try {
         const target = navigationUrl(url);
         refusePrivate(target);
+        const route = await routeFor(target, lookups, context.signal);
         const shown = target.length > 200 ? `${target.slice(0, 200)}…` : target;
         if (!(await isSearchResultUrl(target))) await ensureUrlAllowed(target, 'web_fetch', `Open ${shown}`, context);
-        return { url, target };
+        return { url, target, route };
     } catch (error) {
         return { url, error: errorMessage(error) };
     }
@@ -258,6 +280,12 @@ async function readWithExa(target: string, maxChars: number, stop: AbortSignal |
     }
 }
 
+async function fetchThroughExa(url: string, target: string, maxChars: number, stop: AbortSignal | undefined): Promise<FetchedPage> {
+    const page = await readWithExa(target, maxChars, stop);
+    if (!page) return { url, title: '', text: '', error: stop?.aborted ? STOPPED : NOT_LOOKED_UP };
+    return { url, title: page.title, text: truncate(page.text, maxChars), via: 'exa' };
+}
+
 async function fetchPage(url: string, target: string, maxChars: number, stop: AbortSignal | undefined): Promise<FetchedPage> {
     let direct: FetchedPage;
     try {
@@ -290,7 +318,7 @@ async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Prom
 
 export const webFetch: Tool = {
     name: 'web_fetch',
-    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.directMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Pages that refuse the request or render their text with JavaScript are read through Exa instead ("via": "exa"). Redirects are never followed: a page that redirects is read through Exa ("via": "exa") or reported as redirecting. Local and private network addresses and intranet names (single-label hosts, .local, .lan, .internal, .corp, nip.io and the like) are refused. Urls from web_search results open directly; any other url asks the user first. ${UNTRUSTED}`,
+    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.directMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Pages that refuse the request or render their text with JavaScript are read through Exa instead ("via": "exa"). Redirects are never followed: a page that redirects is read through Exa ("via": "exa") or reported as redirecting. Local and private network addresses and intranet names (single-label hosts, .local, .lan, .internal, .corp, nip.io and the like) are refused. Host names are looked up first: a name that points to a private address is refused, and a page whose name cannot be looked up is read through Exa. Urls from web_search results open directly; any other url asks the user first. ${UNTRUSTED}`,
     inputSchema: {
         type: 'object',
         properties: {
@@ -305,9 +333,13 @@ export const webFetch: Tool = {
         if (urls.length < 1 || urls.length > MAX_URLS) throw new ToolError(`urls must list 1 to ${MAX_URLS} addresses`);
         const maxChars = (args.max_chars_per_page as number | undefined) ?? 8_000;
         const plans: FetchPlan[] = [];
-        for (const url of urls) plans.push(await planFetch(url, context));
-        const pages = await mapLimit(plans, MAX_PARALLEL_PAGES, async (plan): Promise<FetchedPage> =>
-            plan.target ? fetchPage(plan.url, plan.target, maxChars, context.signal) : { url: plan.url, title: '', text: '', error: plan.error });
+        const lookups: Lookups = new Map();
+        for (const url of urls) plans.push(await planFetch(url, lookups, context));
+        const pages = await mapLimit(plans, MAX_PARALLEL_PAGES, async (plan): Promise<FetchedPage> => {
+            if ('error' in plan) return { url: plan.url, title: '', text: '', error: plan.error };
+            const read = plan.route === 'direct' ? fetchPage : fetchThroughExa;
+            return read(plan.url, plan.target, maxChars, context.signal);
+        });
         return json(pages);
     },
 };
