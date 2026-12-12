@@ -4,6 +4,8 @@
 export interface SnapshotOptions {
     mode: 'interactive' | 'all';
     maxChars: number;
+    depth?: number;
+    rootRef?: string;
     query?: string;
     limit?: number;
     /** Briefly let action-triggered rendering and lazy loading finish before reading. */
@@ -16,6 +18,8 @@ export interface Snapshot {
     viewport: { width: number; height: number; scrollX: number; scrollY: number; pageHeight: number };
     text: string;
     truncated: boolean;
+    totalChars: number;
+    missingRef?: boolean;
 }
 
 export async function snapshotPage(options: SnapshotOptions): Promise<Snapshot> {
@@ -208,17 +212,33 @@ export async function snapshotPage(options: SnapshotOptions): Promise<Snapshot> 
     };
 
     const lines: string[] = [];
-    let length = 0;
+    let total = 0;
     let truncated = false;
     const push = (line: string) => {
-        if (truncated) return;
-        if (length + line.length + 1 > options.maxChars) {
+        total += line.length + 1;
+        if (truncated || total > options.maxChars) {
             truncated = true;
             return;
         }
         lines.push(line);
-        length += line.length + 1;
     };
+    const findRef = (root: Document | ShadowRoot, ref: string): Element | null => {
+        const direct = root.querySelector(`[${REF_ATTRIBUTE}="${CSS.escape(ref)}"]`);
+        if (direct) return direct;
+        for (const host of root.querySelectorAll('*')) {
+            const inner = host.shadowRoot ? findRef(host.shadowRoot, ref) : null;
+            if (inner) return inner;
+        }
+        return null;
+    };
+    const viewport = {
+        width: innerWidth,
+        height: innerHeight,
+        scrollX: Math.round(scrollX),
+        scrollY: Math.round(scrollY),
+        pageHeight: document.documentElement.scrollHeight,
+    };
+    const maxDepth = options.depth ?? Number.POSITIVE_INFINITY;
 
     if (options.query) {
         const needle = options.query.toLowerCase();
@@ -250,7 +270,7 @@ export async function snapshotPage(options: SnapshotOptions): Promise<Snapshot> 
         if (!lines.length) push(`No visible elements match ${JSON.stringify(options.query)}`);
     } else {
         const walk = (node: Element, depth: number) => {
-            if (truncated || SKIP_TAGS.has(node.tagName.toUpperCase())) return;
+            if (depth > maxDepth || SKIP_TAGS.has(node.tagName.toUpperCase())) return;
             if (isHiddenSubtree(node)) return;
             const role = roleOf(node);
             const interactive = isInteractive(node, role);
@@ -279,21 +299,18 @@ export async function snapshotPage(options: SnapshotOptions): Promise<Snapshot> 
                 for (const child of node.shadowRoot.children) walk(child, childDepth);
             }
         };
-        walk(document.body, 0);
+        const root = options.rootRef ? findRef(document, options.rootRef) : document.body ?? document.documentElement;
+        if (!root) return { url: location.href, title: document.title, viewport, text: '', truncated: false, totalChars: 0, missingRef: true };
+        walk(root, 0);
     }
 
     return {
         url: location.href,
         title: document.title,
-        viewport: {
-            width: innerWidth,
-            height: innerHeight,
-            scrollX: Math.round(scrollX),
-            scrollY: Math.round(scrollY),
-            pageHeight: document.documentElement.scrollHeight,
-        },
+        viewport,
         text: lines.join('\n'),
         truncated,
+        totalChars: Math.max(0, total - 1),
     };
 }
 

@@ -1,10 +1,11 @@
 import { pageText, snapshotPage } from '../content/snapshot.ts';
 import { runInTab } from '../background/scripting.ts';
 import { workTab } from '../background/session.ts';
-import { text, type Tool } from './registry.ts';
+import { text, ToolError, type Tool } from './registry.ts';
 
-const tabId = { type: 'integer', description: 'Tab id. Defaults to the tab the agent is working in.' } as const;
-const maxChars = { type: 'integer', minimum: 500, maximum: 200_000, description: 'Cap on returned characters (default 30000).' } as const;
+const tabId = { type: 'integer', description: 'Tab id from tabs_context.' } as const;
+const maxChars = { type: 'integer', minimum: 500, maximum: 500_000, description: 'Cap on returned characters (default 50000).' } as const;
+const DEFAULT_MAX_CHARS = 50_000;
 
 function header(snapshot: { url: string; title: string }, tab: number) {
     return `Tab ${tab}: ${snapshot.title}\n${snapshot.url}`;
@@ -12,28 +13,35 @@ function header(snapshot: { url: string; title: string }, tab: number) {
 
 export const readPage: Tool = {
     name: 'read_page',
-    description: 'Read the page as an accessibility-style outline with refs like ref_12 for actions. Mode "interactive" (default) lists controls and landmarks; "all" includes text. Use only when the previous tool result does not already contain the page information you need; opening, navigating, clicking and scrolling return fresh outlines. Reuse refs from results and stale-ref errors.',
+    description: 'Read the page as an accessibility-style outline: roles, names, values and states, with refs like ref_12 that computer, form_input and upload_file accept. filter "interactive" keeps only controls; depth limits nesting; ref_id reads just the part of the page under one ref. Refs stay stable while the element exists.',
     inputSchema: {
         type: 'object',
         properties: {
             tabId,
-            mode: { type: 'string', enum: ['interactive', 'all'], description: 'interactive (default) lists controls; all also includes text.' },
-            maxChars,
+            filter: { type: 'string', enum: ['interactive', 'all'], description: 'all (default) includes text and landmarks; interactive lists controls only.' },
+            depth: { type: 'integer', minimum: 1, maximum: 100, description: 'How deep to nest (default 15).' },
+            ref_id: { type: 'string', description: 'Read only the element with this ref and what is inside it.' },
+            max_chars: maxChars,
         },
+        required: ['tabId'],
     },
     async run(args, context) {
-        const tab = await workTab(args.tabId as number | undefined, context);
+        const tab = await workTab(args.tabId as number, context);
+        const rootRef = args.ref_id as string | undefined;
         const snapshot = await runInTab(tab, snapshotPage, {
-            mode: (args.mode as 'interactive' | 'all' | undefined) ?? 'interactive',
-            maxChars: (args.maxChars as number | undefined) ?? 30_000,
+            mode: (args.filter as 'interactive' | 'all' | undefined) ?? 'all',
+            maxChars: (args.max_chars as number | undefined) ?? DEFAULT_MAX_CHARS,
+            depth: (args.depth as number | undefined) ?? 15,
+            ...rootRef ? { rootRef } : {},
         });
+        if (snapshot.missingRef) throw new ToolError(`No element ${rootRef} on the page; call read_page without ref_id or find to get current refs.`);
         const { width, height, scrollY, pageHeight } = snapshot.viewport;
         return text([
             header(snapshot, tab.id),
             `Viewport ${width}x${height}, scrolled ${scrollY}/${Math.max(0, pageHeight - height)}px`,
             '',
             snapshot.text,
-            snapshot.truncated ? '\n[truncated: raise maxChars or use find]' : '',
+            snapshot.truncated ? `\n[Truncated: showing ${snapshot.text.length} of ${snapshot.totalChars} characters. Use filter "interactive", a smaller depth, ref_id for one section, or find.]` : '',
         ].join('\n').trimEnd());
     },
 };
