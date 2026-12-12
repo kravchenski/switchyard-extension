@@ -1,6 +1,7 @@
 import { describe, expect, setSystemTime, test } from 'bun:test';
-import { WEB_TIMEOUTS, webSearch } from '../src/tools/web.ts';
-import { BING_EMPTY, DUCK_CHALLENGE, GOOGLE_CONSENT, GOOGLE_RESULTS, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
+import { WEB_IO, WEB_TIMEOUTS, webSearch } from '../src/tools/web.ts';
+import { ToolError } from '../src/tools/registry.ts';
+import { BING_EMPTY, DUCK_CHALLENGE, EXA_OFF, GOOGLE_CONSENT, GOOGLE_RESULTS, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 
 const registry = new ToolRegistry().register(webSearch);
@@ -15,6 +16,84 @@ function hosts() {
     return fake.requests.map(request => new URL(request.url).hostname);
 }
 
+const EXA_TEXT = [
+    'Title: Forum thread about tides', 'URL: https://www.reddit.com/r/sailing/tides', 'Published: N/A', 'Author: N/A', 'Highlights:', 'Someone says tides are odd.', '',
+    'Title: Tide predictions', 'URL: https://tidesandcurrents.noaa.gov/predictions', 'Published: 2026-12-01T00:00:00.000Z', 'Author: N/A', 'Highlights:', 'Official tide predictions.', '',
+    'Title: Tide', 'URL: https://en.wikipedia.org/wiki/Tide', 'Published: N/A', 'Author: N/A', 'Highlights:', 'Tides are the rise and fall of sea levels.',
+].join('\n');
+
+function exaAnswers(text: string) {
+    const calls: { tool: string; args: Record<string, unknown> }[] = [];
+    WEB_IO.exa = async (tool, args) => {
+        calls.push({ tool, args });
+        return text;
+    };
+    return calls;
+}
+
+describe('web_search through Exa', () => {
+    test('asks Exa first, without page requests, and ranks official and reference sources above user content', async () => {
+        const calls = exaAnswers(EXA_TEXT);
+
+        const result = body(await registry.call('web_search', { query: 'tides', max_results: 2 }, context()));
+
+        expect(result.engine).toBe('exa');
+        expect(result.results.map((entry: { url: string; source: string }) => [entry.url, entry.source])).toEqual([
+            ['https://tidesandcurrents.noaa.gov/predictions', 'official'],
+            ['https://en.wikipedia.org/wiki/Tide', 'reference'],
+        ]);
+        expect(result.results[0].published).toBe('2026-12-01');
+        expect(calls).toEqual([{ tool: 'web_search_exa', args: { query: 'tides', numResults: 4 } }]);
+        expect(fake.requests).toEqual([]);
+    });
+
+    test('keeps only pages of the requested site', async () => {
+        const calls = exaAnswers(EXA_TEXT);
+
+        const result = body(await registry.call('web_search', { query: 'tides', site: 'wikipedia.org' }, context()));
+
+        expect(calls[0]!.args.query).toBe('tides site:wikipedia.org');
+        expect(result.results.map((entry: { url: string }) => entry.url)).toEqual(['https://en.wikipedia.org/wiki/Tide']);
+    });
+
+    test('drops dated pages older than the requested recency and keeps undated ones', async () => {
+        setSystemTime(new Date('2026-12-20T00:00:00Z'));
+        exaAnswers(EXA_TEXT);
+
+        const result = body(await registry.call('web_search', { query: 'tides', recency: 'week' }, context()));
+
+        setSystemTime();
+        expect(result.results.map((entry: { url: string }) => entry.url)).toEqual(['https://en.wikipedia.org/wiki/Tide', 'https://www.reddit.com/r/sailing/tides']);
+    });
+
+    test('falls back to the page engines when Exa hits its free limit, and rests Exa', async () => {
+        let asked = 0;
+        WEB_IO.exa = async () => {
+            asked += 1;
+            throw new ToolError('Exa free limit reached; add an Exa API key in Switchyard settings for more searches');
+        };
+        fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
+
+        const first = body(await registry.call('web_search', { query: 'tides' }, context()));
+        const second = body(await registry.call('web_search', { query: 'currents' }, context()));
+
+        expect(first.engine).toBe('google');
+        expect(first.skipped[0]).toEqual({ engine: 'exa', reason: 'Exa free limit reached; add an Exa API key in Switchyard settings for more searches' });
+        expect(second.skipped[0]).toEqual({ engine: 'exa', reason: 'resting after its free limit' });
+        expect(asked).toBe(1);
+    });
+
+    test('falls back when Exa finds nothing', async () => {
+        exaAnswers('');
+        fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
+
+        const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+
+        expect(result.engine).toBe('google');
+        expect(result.skipped[0]).toEqual({ engine: 'exa', reason: 'no results' });
+    });
+});
+
 describe('web_search', () => {
     test('searches Google with a background request carrying the engine cookies and returns organic results', async () => {
         fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
@@ -24,9 +103,10 @@ describe('web_search', () => {
         expect(result).toEqual({
             engine: 'google',
             query: 'tides',
+            skipped: [EXA_OFF],
             results: [
-                { title: 'First', url: 'https://one.example/a', snippet: 'One snippet', site: 'one.example' },
-                { title: 'Second', url: 'https://two.example/b', snippet: 'Two snippet', site: 'two.example' },
+                { title: 'First', url: 'https://one.example/a', snippet: 'One snippet', site: 'one.example', source: 'unrated' },
+                { title: 'Second', url: 'https://two.example/b', snippet: 'Two snippet', site: 'two.example', source: 'unrated' },
             ],
         });
         expect(fake.requests).toHaveLength(1);
@@ -49,11 +129,11 @@ describe('web_search', () => {
         const result = body(await registry.call('web_search', { query: 'tides' }, context()));
 
         expect(result.engine).toBe('bing');
-        expect(result.skipped).toEqual([
+        expect(result.skipped).toEqual([EXA_OFF, 
             { engine: 'google', reason: 'consent page' },
             { engine: 'duckduckgo', reason: 'captcha or unusual traffic page' },
         ]);
-        expect(result.results).toEqual([{ title: 'Bing result', url: 'https://bing.example/r', snippet: 'Bing snippet', site: 'bing.example' }]);
+        expect(result.results).toEqual([{ title: 'Bing result', url: 'https://bing.example/r', snippet: 'Bing snippet', site: 'bing.example', source: 'unrated' }]);
         expect(hosts()).toEqual(['www.google.com', 'html.duckduckgo.com', 'www.bing.com']);
     });
 
@@ -82,7 +162,7 @@ describe('web_search', () => {
 
         expect(result.engine).toBe('bing');
         expect(hosts()).toEqual(['www.google.com', 'www.bing.com']);
-        expect(result.skipped).toEqual([
+        expect(result.skipped).toEqual([EXA_OFF, 
             { engine: 'google', reason: 'consent page' },
             { engine: 'duckduckgo', reason: 'resting after a captcha' },
         ]);
@@ -114,9 +194,9 @@ describe('web_search', () => {
         const second = body(await registry.call('web_search', { query: 'currents' }, context()));
 
         expect(first.engine).toBe('duckduckgo');
-        expect(first.skipped).toEqual([{ engine: 'google', reason: 'needs JavaScript' }]);
+        expect(first.skipped).toEqual([EXA_OFF, { engine: 'google', reason: 'needs JavaScript' }]);
         expect(hosts()).toEqual(['html.duckduckgo.com']);
-        expect(second.skipped).toEqual([{ engine: 'google', reason: 'resting after it needed JavaScript' }]);
+        expect(second.skipped).toEqual([EXA_OFF, { engine: 'google', reason: 'resting after it needed JavaScript' }]);
     });
 
     test('treats a redirect to the Google enable-JavaScript page as needing JavaScript', async () => {
@@ -127,7 +207,7 @@ describe('web_search', () => {
 
         const result = body(await registry.call('web_search', { query: 'tides' }, context()));
 
-        expect(result.skipped).toEqual([{ engine: 'google', reason: 'needs JavaScript' }]);
+        expect(result.skipped).toEqual([EXA_OFF, { engine: 'google', reason: 'needs JavaScript' }]);
     });
 
     test('moves on when an engine cannot be reached', async () => {
@@ -136,7 +216,7 @@ describe('web_search', () => {
         const result = body(await registry.call('web_search', { query: 'tides' }, context()));
 
         expect(result.engine).toBe('duckduckgo');
-        expect(result.skipped).toEqual([{ engine: 'google', reason: 'Failed to fetch' }]);
+        expect(result.skipped).toEqual([EXA_OFF, { engine: 'google', reason: 'Failed to fetch' }]);
     });
 
     test('names the status of an engine that refused the request without a block page', async () => {
@@ -144,7 +224,7 @@ describe('web_search', () => {
 
         const result = body(await registry.call('web_search', { query: 'tides' }, context()));
 
-        expect(result.skipped).toEqual([
+        expect(result.skipped).toEqual([EXA_OFF, 
             { engine: 'google', reason: 'consent page' },
             { engine: 'duckduckgo', reason: 'The search engine answered HTTP 403' },
         ]);
@@ -157,7 +237,7 @@ describe('web_search', () => {
         const result = body(await registry.call('web_search', { query: 'tides' }, context()));
 
         expect(result.engine).toBe('duckduckgo');
-        expect(result.skipped).toEqual([{ engine: 'google', reason: 'The search engine did not answer in time' }]);
+        expect(result.skipped).toEqual([EXA_OFF, { engine: 'google', reason: 'The search engine did not answer in time' }]);
     });
 
     test('fails with every engine named when none answered', async () => {
@@ -180,12 +260,12 @@ describe('web_search', () => {
         expect(fake.requests).toEqual([]);
     });
 
-    test('lists each result once and no skipped engines when Google answers', async () => {
+    test('lists each result once and skips only Exa when Google answers', async () => {
         fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS.replace('</div>\n    </div>', '</div>\n<div class="MjjYud"><div class="g"><a href="https://one.example/a#top"><h3>First again</h3></a></div></div></div>') };
 
         const result = body(await registry.call('web_search', { query: 'tides' }, context()));
 
-        expect(Object.keys(result)).toEqual(['engine', 'query', 'results']);
+        expect(result.skipped).toEqual([EXA_OFF]);
         expect(result.results.map((entry: { url: string }) => entry.url)).toEqual(['https://one.example/a', 'https://two.example/b', 'https://three.example/c']);
     });
 });

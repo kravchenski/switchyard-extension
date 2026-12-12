@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { WEB_TIMEOUTS, webFetch, webSearch } from '../src/tools/web.ts';
+import { WEB_IO, WEB_TIMEOUTS, webFetch, webSearch } from '../src/tools/web.ts';
 import { GOOGLE_RESULTS, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 
@@ -210,5 +210,65 @@ describe('time limits and stopping', () => {
         expect(pages[0].text).toBe(`Text of ${urls[0]}`);
         expect(errors(pages.slice(1))).toEqual(Array(5).fill('Stopped by the user'));
         expect(fake.requests.map(request => request.url)).toEqual(urls.slice(0, 5));
+    });
+});
+
+describe('web_fetch with Exa as a second reader', () => {
+    function exaReads(text: string | Error) {
+        const calls: Record<string, unknown>[] = [];
+        WEB_IO.exa = async (_tool, args) => {
+            calls.push(args);
+            if (text instanceof Error) throw text;
+            return text;
+        };
+        return calls;
+    }
+
+    test('reads a page the site refused through Exa and says so', async () => {
+        fake.pages = { 'https://blocked.example/': { body: 'Forbidden', status: 403 } };
+        const calls = exaReads('# Blocked article\nURL: https://blocked.example/a\n\nThe full article text.');
+
+        const [page] = await fetchPages(['https://blocked.example/a'], { max_chars_per_page: 900 });
+
+        expect(page).toEqual({ url: 'https://blocked.example/a', title: 'Blocked article', text: 'The full article text.', via: 'exa' });
+        expect(calls).toEqual([{ urls: ['https://blocked.example/a'], maxCharacters: 900 }]);
+    });
+
+    test('reads a page that renders its text with JavaScript through Exa when Exa has more of it', async () => {
+        fake.pages = { 'https://app.example/': '<title>App</title><div id="root"></div>' };
+        exaReads(`# App\nURL: https://app.example/\n\n${'Rendered paragraph. '.repeat(40)}`);
+
+        const [page] = await fetchPages(['https://app.example/']);
+
+        expect(page.via).toBe('exa');
+        expect(page.text).toContain('Rendered paragraph.');
+    });
+
+    test('keeps a full page read directly without asking Exa', async () => {
+        fake.pages = { 'https://long.example/': article('Long '.repeat(120)) };
+        const calls = exaReads('# Other\n\nother');
+
+        const [page] = await fetchPages(['https://long.example/']);
+
+        expect(page.via).toBeUndefined();
+        expect(calls).toEqual([]);
+    });
+
+    test('keeps the site error when Exa cannot read the page either', async () => {
+        fake.pages = { 'https://blocked.example/': { body: 'Forbidden', status: 403 } };
+        exaReads(new Error('Exa answered HTTP 502'));
+
+        const [page] = await fetchPages(['https://blocked.example/a']);
+
+        expect(page.error).toBe('The server answered 403');
+    });
+
+    test('never hands a private address to Exa', async () => {
+        const calls = exaReads('# Router\n\nadmin');
+
+        const [page] = await fetchPages(['http://192.168.1.1/']);
+
+        expect(page.error).toBe(PRIVATE);
+        expect(calls).toEqual([]);
     });
 });

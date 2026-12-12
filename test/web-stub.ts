@@ -11,6 +11,7 @@ export const GOOGLE_RESULTS = `
     </div>`;
 export const GOOGLE_CONSENT = '<h1>Before you continue to Google</h1><form action="https://consent.google.com/save">Accept all</form>';
 export const DUCK_CHALLENGE = '<form id="challenge-form">Select all squares containing a duck</form>';
+export const EXA_OFF = { engine: 'exa', reason: 'Exa is not reachable' };
 export const BING_EMPTY = '<ol id="b_results"></ol>';
 
 export interface FakeResponse {
@@ -107,6 +108,7 @@ export function installFakeBrowser() {
         Object.assign(fake, freshBrowser());
         WEB_IO.fetch = fakeFetch;
         WEB_IO.parse = async (html, url) => parseHtml(html, url);
+        WEB_IO.exa = async () => { throw new Error(EXA_OFF.reason); };
         const store: Record<string, unknown> = {};
         globalThis.chrome = {
             tabs: { create: recordTabCall('create'), update: recordTabCall('update') },

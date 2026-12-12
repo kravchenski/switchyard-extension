@@ -4,12 +4,16 @@ import { parseInOffscreen } from '../background/offscreen.ts';
 import { ENGINES, readResults, type Blocked, type Engine, type ParsedPage, type Recency, type SearchRequest } from './search-engines.ts';
 import { HTML_ACCEPT, isPrivateAddress, MAX_BODY_BYTES, mediaType, readText, withDeadline } from './http.ts';
 import { json, ToolError, type Tool, type ToolContext } from './registry.ts';
+import { callExa, parseExaPage, parseExaResults, type ExaResult } from './exa.ts';
+import { rankBySource } from './source-trust.ts';
+import { loadSettings } from '../shared/settings.ts';
 import { navigationUrl } from './tabs.ts';
 
 interface FetchedPage {
     url: string;
     title: string;
     text: string;
+    via?: 'exa';
     error?: string;
 }
 
@@ -19,8 +23,10 @@ interface FetchPlan {
     error?: string;
 }
 
+type EngineName = Engine['name'] | 'exa';
+
 interface Skipped {
-    engine: Engine['name'];
+    engine: EngineName;
     reason: string;
 }
 
@@ -30,7 +36,12 @@ export const WEB_TIMEOUTS = { searchMs: 10_000, fetchMs: 15_000 };
 export const WEB_IO = {
     fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
     parse: (html: string, url: string) => parseInOffscreen(html, url),
+    exa: async (tool: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+        callExa(tool, args, { fetch: (input, init) => fetch(input, init), apiKey: (await loadSettings()).exaApiKey || undefined, signal }),
 };
+const THIN_PAGE_CHARS = 400;
+const RECENCY_DAYS: Record<Recency, number> = { day: 1, week: 7, month: 31, year: 366 };
+const EXA_LIMIT_REST = 'resting after its free limit';
 const MAX_PARALLEL_PAGES = 4;
 const MAX_URLS = 6;
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
@@ -41,14 +52,14 @@ const REST_REASONS: Partial<Record<Blocked, string>> = { captcha: 'resting after
 const RESTING_KEY = 'restingEngines';
 const REST_MS = 10 * 60_000;
 
-type Resting = Partial<Record<Engine['name'], { until: number; reason: string }>>;
+type Resting = Partial<Record<EngineName, { until: number; reason: string }>>;
 
 async function restingEngines(): Promise<Resting> {
     const stored = await chrome.storage.session.get(RESTING_KEY);
     return (stored[RESTING_KEY] as Resting | undefined) ?? {};
 }
 
-async function rest(engine: Engine['name'], reason: string) {
+async function rest(engine: EngineName, reason: string) {
     await chrome.storage.session.set({ [RESTING_KEY]: { ...(await restingEngines()), [engine]: { until: Date.now() + REST_MS, reason } } });
 }
 
@@ -96,6 +107,50 @@ function searchWith(engine: Engine, request: SearchRequest, stop: AbortSignal | 
     });
 }
 
+function fromSite(url: string, site: string | undefined) {
+    if (!site) return true;
+    const wanted = site.toLowerCase().replace(/^www\./, '');
+    const host = new URL(url).hostname.toLowerCase();
+    return host === wanted || host.endsWith(`.${wanted}`);
+}
+
+function recentEnough(published: string | undefined, recency: Recency | undefined) {
+    if (!recency || !published) return true;
+    const time = Date.parse(published);
+    return Number.isNaN(time) || Date.now() - time <= RECENCY_DAYS[recency] * 86_400_000;
+}
+
+async function searchExa(request: SearchRequest, stop: AbortSignal | undefined): Promise<ExaResult[]> {
+    const query = request.site ? `${request.query} site:${request.site}` : request.query;
+    const text = await withDeadline(WEB_TIMEOUTS.searchMs, stop, 'Exa did not answer in time', signal =>
+        WEB_IO.exa('web_search_exa', { query, numResults: Math.min(20, request.maxResults * 2) }, signal));
+    return parseExaResults(text).filter(result => fromSite(result.url, request.site) && recentEnough(result.published, request.recency));
+}
+
+async function answer(engine: EngineName, query: string, found: { url: string }[], maxResults: number, skipped: Skipped[]) {
+    const results = rankBySource(found).slice(0, maxResults);
+    await rememberResultUrls(results.map(result => result.url));
+    return json({ engine, query, results, ...(skipped.length ? { skipped } : {}) });
+}
+
+async function tryExa(request: SearchRequest, resting: Resting, skipped: Skipped[], stop: AbortSignal | undefined) {
+    const rested = resting.exa;
+    if (rested && rested.until > Date.now()) {
+        skipped.push({ engine: 'exa', reason: rested.reason });
+        return [];
+    }
+    try {
+        const results = await searchExa(request, stop);
+        if (!results.length) skipped.push({ engine: 'exa', reason: 'no results' });
+        return results;
+    } catch (error) {
+        const reason = errorMessage(error);
+        if (/free limit/i.test(reason)) await rest('exa', EXA_LIMIT_REST);
+        skipped.push({ engine: 'exa', reason });
+        return [];
+    }
+}
+
 function searchStopped(signal: AbortSignal | undefined) {
     if (signal?.aborted) throw new ToolError('The search was stopped');
 }
@@ -106,7 +161,7 @@ function errorMessage(error: unknown) {
 
 export const webSearch: Tool = {
     name: 'web_search',
-    description: `Search the web and get organic results {title, url, snippet, site} without ads. Asks Google with a plain background request, without opening any tab, and falls back to DuckDuckGo, then Bing, when an engine shows a consent, captcha or JavaScript-only page or finds nothing; "engine" says which one answered. Use it first for facts you do not know or that may have changed, then read the 2-4 best results with web_fetch. ${UNTRUSTED}`,
+    description: `Search the web and get real pages {title, url, snippet, site, source, published?}. Asks Exa first, then Google, DuckDuckGo and Bing with plain background requests, without opening any tab; "engine" says which one answered. Results are ordered by how trustworthy the source is: "source" is official (government, university, intergovernmental), reference (encyclopedias, journals, standards), news (wire services, major newsrooms), unrated, or user content (forums, social networks, blogs). Use it first for facts you do not know or that may have changed, then read the 2-4 best results with web_fetch. ${UNTRUSTED}`,
     inputSchema: {
         type: 'object',
         properties: {
@@ -129,6 +184,9 @@ export const webSearch: Tool = {
         };
         const skipped: Skipped[] = [];
         const resting = await restingEngines();
+        const fromExa = await tryExa(request, resting, skipped, context.signal);
+        if (fromExa.length) return answer('exa', query, fromExa, request.maxResults, skipped);
+        searchStopped(context.signal);
         for (const engine of ENGINES) {
             const rested = resting[engine.name];
             if (rested && rested.until > Date.now()) {
@@ -143,9 +201,7 @@ export const webSearch: Tool = {
                 if (restReason) await rest(engine.name, restReason);
                 skipped.push({ engine: engine.name, reason: page.blocked ? BLOCKED_REASONS[page.blocked] : 'no results' });
             } else {
-                const results = page.results.slice(0, request.maxResults);
-                await rememberResultUrls(results.map(result => result.url));
-                return json({ engine: engine.name, query, results, ...(skipped.length ? { skipped } : {}) });
+                return answer(engine.name, query, page.results, request.maxResults, skipped);
             }
         }
         searchStopped(context.signal);
@@ -189,13 +245,31 @@ async function readPage(target: string, signal: AbortSignal) {
     }
 }
 
+async function readWithExa(target: string, maxChars: number, stop: AbortSignal | undefined) {
+    try {
+        const text = await withDeadline(WEB_TIMEOUTS.fetchMs, stop, 'Exa did not answer in time', signal =>
+            WEB_IO.exa('web_fetch_exa', { urls: [target], maxCharacters: maxChars }, signal));
+        const page = parseExaPage(text);
+        return page.text ? page : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 async function fetchPage(url: string, target: string, maxChars: number, stop: AbortSignal | undefined): Promise<FetchedPage> {
+    let direct: FetchedPage;
     try {
         const page = await withDeadline(WEB_TIMEOUTS.fetchMs, stop, 'The page did not answer in time', signal => readPage(target, signal));
-        return { url, title: page.title, text: truncate(page.text, maxChars) };
+        direct = { url, title: page.title, text: truncate(page.text, maxChars) };
+        if (page.text.length >= THIN_PAGE_CHARS) return direct;
     } catch (error) {
-        return { url, title: '', text: '', error: errorMessage(error) };
+        const reason = errorMessage(error);
+        direct = { url, title: '', text: '', error: reason };
+        if (reason === PRIVATE_ADDRESS || stop?.aborted) return direct;
     }
+    const viaExa = await readWithExa(target, maxChars, stop);
+    if (!viaExa || viaExa.text.length <= direct.text.length) return direct;
+    return { url, title: viaExa.title || direct.title, text: truncate(viaExa.text, maxChars), via: 'exa' };
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>) {
@@ -213,7 +287,7 @@ async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Prom
 
 export const webFetch: Tool = {
     name: 'web_fetch',
-    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.fetchMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Local and private network addresses are refused. Urls from web_search results open directly; any other url asks the user first. ${UNTRUSTED}`,
+    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.fetchMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Pages that refuse the request or render their text with JavaScript are read through Exa instead ("via": "exa"). Local and private network addresses are refused. Pages that refuse the request or render their text with JavaScript are read through Exa instead (\"via\": \"exa\"). Urls from web_search results open directly; any other url asks the user first. ${UNTRUSTED}`,
     inputSchema: {
         type: 'object',
         properties: {
