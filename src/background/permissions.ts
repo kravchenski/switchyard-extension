@@ -1,4 +1,4 @@
-import { ToolError, type ToolContext } from '../tools/registry.ts';
+import { ToolError, type ConfirmRequest, type ToolContext } from '../tools/registry.ts';
 import { loadSettings } from '../shared/settings.ts';
 import { originOf } from './session.ts';
 
@@ -9,10 +9,26 @@ async function approvedOrigins() {
     return (stored[STORAGE_KEY] as string[] | undefined) ?? [];
 }
 
-/** Asks once per browser session before the agent clicks or types on a site. */
-export async function ensureSiteAllowed(tab: chrome.tabs.Tab, tool: string, summary: string, context: ToolContext) {
-    const origin = originOf(tab.url);
+export function webOrigin(url: string | undefined) {
+    if (!url || !/^https?:\/\//i.test(url)) throw new ToolError('Switchyard acts only on http and https pages');
+    const origin = originOf(url);
     if (!origin) throw new ToolError('This tab has no url to act on');
+    return origin;
+}
+
+export function bridgeDecision(request: Pick<ConfirmRequest, 'sensitive'>, state: { panelOpen: boolean; autoApprove: boolean }) {
+    if (state.panelOpen) return 'ask';
+    if (state.autoApprove && !request.sensitive) return 'allow';
+    return 'refuse';
+}
+
+export function ensureSiteAllowed(tab: chrome.tabs.Tab, tool: string, summary: string, context: ToolContext) {
+    return ensureUrlAllowed(tab.url, tool, summary, context);
+}
+
+/** Asks once per browser session before the agent acts on or opens a site. */
+export async function ensureUrlAllowed(url: string | undefined, tool: string, summary: string, context: ToolContext) {
+    const origin = webOrigin(url);
     if (!(await loadSettings()).askBeforeActing) return;
     const approved = await approvedOrigins();
     if (approved.includes(origin)) return;

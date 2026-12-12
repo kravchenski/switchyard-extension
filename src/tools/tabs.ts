@@ -1,6 +1,7 @@
 import { markActive } from '../background/presence.ts';
 import { addToSessionGroup, originOf, resolveTab, sessionGroupId, setCurrentTab, waitForLoad, workTab } from '../background/session.ts';
-import { json, ToolError, type Tool } from './registry.ts';
+import { json, ToolError, type Tool, type ToolContext } from './registry.ts';
+import { ensureUrlAllowed } from '../background/permissions.ts';
 import { observedResult, observationProperties } from './observation.ts';
 
 const tabId = { type: 'integer', description: 'Tab id from tabs_list. Defaults to the tab the agent is working in.' } as const;
@@ -17,9 +18,15 @@ export function describeTab(tab: chrome.tabs.Tab) {
     };
 }
 
-function normalizeUrl(url: string) {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
-    return `https://${url}`;
+export function navigationUrl(url: string) {
+    const full = /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`;
+    if (!/^https?:\/\//i.test(full)) throw new ToolError('Switchyard opens only http and https addresses');
+    return full;
+}
+
+async function allowOpening(url: string, tool: string, context: ToolContext) {
+    const shown = url.length > 200 ? `${url.slice(0, 200)}…` : url;
+    await ensureUrlAllowed(url, tool, `Open ${shown}`, context);
 }
 
 export const tabsList: Tool = {
@@ -60,7 +67,8 @@ export const tabCreate: Tool = {
         },
     },
     async run(args, context) {
-        const url = typeof args.url === 'string' ? normalizeUrl(args.url) : undefined;
+        const url = typeof args.url === 'string' ? navigationUrl(args.url) : undefined;
+        if (url) await allowOpening(url, 'tab_create', context);
         const tab = await chrome.tabs.create({ url, active: args.active !== false });
         if (tab.id === undefined) throw new ToolError('Tab was not created');
         if (args.group !== false) await addToSessionGroup([tab.id]);
@@ -122,7 +130,9 @@ export const navigate: Tool = {
     async run(args, context) {
         const tab = await workTab(args.tabId as number | undefined, context);
         if (typeof args.url === 'string') {
-            await chrome.tabs.update(tab.id, { url: normalizeUrl(args.url) });
+            const url = navigationUrl(args.url);
+            await allowOpening(url, 'navigate', context);
+            await chrome.tabs.update(tab.id, { url });
         } else if (args.action === 'back') {
             await chrome.tabs.goBack(tab.id);
         } else if (args.action === 'forward') {

@@ -101,7 +101,7 @@ export async function adoptActiveTab() {
 }
 
 export function isScriptable(url: string | undefined) {
-    return !!url && /^(https?|file):/.test(url);
+    return !!url && /^https?:/.test(url);
 }
 
 export function originOf(url: string | undefined) {

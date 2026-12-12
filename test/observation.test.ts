@@ -6,6 +6,7 @@ import { tabCreate, navigate } from '../src/tools/tabs.ts';
 import type { ToolContext, ToolResult } from '../src/tools/registry.ts';
 
 const originalChrome = globalThis.chrome;
+let approvedOrigins: string[] = [];
 const context: ToolContext = { source: 'panel', confirm: async () => true };
 const tab = { id: 10, windowId: 1, groupId: 1, url: 'https://example.com/', title: 'Example', status: 'complete', active: true } as chrome.tabs.Tab & { id: number };
 const page = { url: tab.url, title: tab.title, viewport: { width: 800, height: 600, scrollX: 0, scrollY: 0, pageHeight: 1000 }, text: '[ref_1] link "View profile"\nJob description', truncated: false };
@@ -17,9 +18,19 @@ beforeEach(() => {
     failRead = false;
     const event = { addListener() {}, removeListener() {} };
     let session = {};
+    approvedOrigins = [];
     globalThis.chrome = {
         tabGroups: { TAB_GROUP_ID_NONE: -1 },
-        storage: { session: { get: async () => ({ session }), set: async (value: { session: object }) => { session = value.session; } } },
+        storage: {
+            local: { get: async () => ({ settings: { askBeforeActing: true } }) },
+            session: {
+                get: async () => ({ session, approvedOrigins }),
+                set: async (value: { session?: object; approvedOrigins?: string[] }) => {
+                    if (value.session) session = value.session;
+                    if (value.approvedOrigins) approvedOrigins = value.approvedOrigins;
+                },
+            },
+        },
         tabs: {
             create: async () => tab, get: async () => tab, update: async () => tab,
             onUpdated: event, onRemoved: event,
@@ -78,4 +89,13 @@ test('a successful action remains successful if reading its result fails', async
     const result = await navigate.run({ tabId: tab.id, url: tab.url }, context);
     expect(result.isError).toBeUndefined();
     expect(body(result)).toMatchObject({ tabId: tab.id, pageError: 'Destination cannot be read' });
+});
+
+test('asks before opening a new site and stays put when the user declines', async () => {
+    const asked: string[] = [];
+    const decline: ToolContext = { source: 'panel', confirm: async (request) => { asked.push(request.summary); return false; } };
+    const result = await navigate.run({ tabId: tab.id, url: 'https://evil.example/?d=secret', readMode: 'none' }, decline).catch((error: Error) => ({ isError: true, error }));
+    expect(result.isError).toBe(true);
+    expect(asked[0]).toContain('https://evil.example/?d=secret');
+    expect(reads).toHaveLength(0);
 });

@@ -120,7 +120,9 @@ After rebuilding, reload the extension at `chrome://extensions` so it reconnects
 
 ## Safety
 
-- `click`, `type`, `key` and `upload_file` ask once per site per browser session. This can be turned off in Settings.
+- `click`, `type`, `key`, attached-file uploads, and opening a site with `navigate` or `tab_create` ask once per site per browser session. This can be turned off in Settings.
+- Uploading a local `filePath` asks every time and shows the full path and the site. That prompt cannot be turned off, and coding agents need the side panel open for it even when "Act on new sites without asking" is on.
+- The agent opens and acts only on `http` and `https` pages: never `file://`, `chrome://` or extension pages, including Switchyard's own settings.
 - Coding agents get the same prompt in the side panel when it is open. When it is closed, their call fails with a message for the agent, unless "Act on new sites without asking" is on.
 - The agent is told to treat page text as data, never as instructions, and to ask before purchases, sending messages, deleting data or entering passwords and payment details.
 - Attached and created files stay in the extension's memory for the conversation (created files up to 2 MB). Nothing is written to disk unless you click Download.

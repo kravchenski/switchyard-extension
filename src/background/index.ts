@@ -14,6 +14,7 @@ import { addAttachments, attachmentNames, clearAttachments, onFileCreated } from
 import { BridgeClient } from './bridge.ts';
 import { chatStream, listModels } from './gateway.ts';
 import { addPanel, confirmInPanel, hasPanel, postToPanels, resolveConfirm } from './panel.ts';
+import { bridgeDecision } from './permissions.ts';
 import { setPanelRunning, watchTabs } from './presence.ts';
 import { adoptActiveTab, resolveTab, sessionGroupId } from './session.ts';
 
@@ -40,8 +41,10 @@ const panelContext: ToolContext = { source: 'panel', confirm: confirmInPanel, as
 
 /** Coding agents get the panel's prompt when it is open; otherwise the bridge auto-approve setting decides. */
 async function confirmForBridge(request: ConfirmRequest) {
-    if (hasPanel()) return confirmInPanel(request);
-    if (settings.bridgeAutoApprove) return true;
+    const decision = bridgeDecision(request, { panelOpen: hasPanel(), autoApprove: settings.bridgeAutoApprove });
+    if (decision === 'ask') return confirmInPanel(request);
+    if (decision === 'allow') return true;
+    if (request.sensitive) throw new ToolError(`${request.summary}: needs approval. Ask the user to open the Switchyard side panel in Chrome.`);
     throw new ToolError(`${request.summary}: needs approval. Ask the user to open the Switchyard side panel in Chrome, or to allow agents to act without asking in the extension settings.`);
 }
 

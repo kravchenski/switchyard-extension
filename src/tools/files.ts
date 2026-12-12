@@ -1,5 +1,5 @@
 import { addCreatedFile, attachmentNames, getAttachment } from '../background/attachments.ts';
-import { ensureSiteAllowed } from '../background/permissions.ts';
+import { ensureSiteAllowed, webOrigin } from '../background/permissions.ts';
 import { runInTab } from '../background/scripting.ts';
 import { workTab } from '../background/session.ts';
 import { uploadToRef } from '../content/upload.ts';
@@ -62,7 +62,9 @@ export const uploadFile: Tool = {
             const filePath = args.filePath;
             if (!filePath || filePath.includes('\0') || !/^(\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(filePath)) throw new ToolError('filePath must be an absolute path on the computer running Chrome; relative paths and ~ are not supported');
             const tab = await workTab(args.tabId as number | undefined, context);
-            await ensureSiteAllowed(tab, 'upload_file', `Upload "${filePath}"`, context);
+            const origin = webOrigin(tab.url);
+            const ok = await context.confirm({ tool: 'upload_file', summary: `Upload the local file "${filePath}" to ${origin}?`, origin, sensitive: true });
+            if (!ok) throw new ToolError(`The user did not allow uploading ${filePath}`);
             const { uploadLocalFile } = await import('../background/file-upload.ts');
             await uploadLocalFile(tab, args.ref as string, filePath);
             return observedResult(tab, { uploaded: filePath.split(/[\\/]/).pop(), via: 'input' }, args);
