@@ -71,3 +71,28 @@ test('page tools refuse pages that are not http or https', async () => {
     expect((await registry.call('read_page', { tabId: tab.id }, context)).isError).toBe(true);
     expect(snapshotOptions()).toEqual([]);
 });
+
+function pageTextLimits() {
+    return fake.injections.filter(injection => injection.func === pageText).map(injection => injection.args[0]);
+}
+
+test('get_page_text returns the page text, up to 50000 characters by default', async () => {
+    const output = textOf(await registry.call('get_page_text', { tabId: tab.id }, context));
+    expect(output).toContain('Organic mango\nFresh and sweet');
+    expect(output).not.toContain('Truncated');
+    expect(pageTextLimits()).toEqual([50_000]);
+});
+
+test('get_page_text honours max_chars and says how much was cut', async () => {
+    text = { ...text, text: 'Organic mango', totalChars: 9_000 };
+    const output = textOf(await registry.call('get_page_text', { tabId: tab.id, max_chars: 1000 }, context));
+    expect(pageTextLimits()).toEqual([1000]);
+    expect(output).toContain('9000');
+});
+
+test('get_page_text needs a tabId even when a tab is active', async () => {
+    tab.active = true;
+    const result = await registry.call('get_page_text', {}, context);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('tabId');
+});

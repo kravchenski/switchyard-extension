@@ -379,7 +379,7 @@ export function pageText(maxChars: number) {
     return {
         url: location.href,
         title: document.title,
-        text: text.slice(0, maxChars),
-        truncated: text.length > maxChars,
+        text: text.length > maxChars ? text.slice(0, maxChars).replace(/\n[^\n]*$/, '') : text,
+        totalChars: text.length,
     };
 }

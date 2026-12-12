@@ -72,12 +72,13 @@ export const find: Tool = {
 
 export const getPageText: Tool = {
     name: 'get_page_text',
-    description: 'Get the visible text of the page, for reading articles and results. No element refs — use read_page or find when you need to click or type.',
-    inputSchema: { type: 'object', properties: { tabId, maxChars } },
+    description: 'Get the plain text of the page, for reading articles, results and long content. It has no refs; use read_page or find to act on elements.',
+    inputSchema: { type: 'object', properties: { tabId, max_chars: maxChars }, required: ['tabId'] },
     async run(args, context) {
-        const tab = await workTab(args.tabId as number | undefined, context);
-        const page = await runInTab(tab, pageText, (args.maxChars as number | undefined) ?? 30_000);
-        return text(`${header(page, tab.id)}\n\n${page.text}${page.truncated ? '\n\n[truncated]' : ''}`);
+        const tab = await workTab(args.tabId as number, context);
+        const page = await runInTab(tab, pageText, (args.max_chars as number | undefined) ?? DEFAULT_MAX_CHARS);
+        const cut = page.totalChars > page.text.length ? `\n\n[Truncated: showing ${page.text.length} of ${page.totalChars} characters.]` : '';
+        return text(`${header(page, tab.id)}\n\n${page.text}${cut}`);
     },
 };
 
