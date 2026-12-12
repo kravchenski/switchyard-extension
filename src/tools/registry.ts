@@ -40,6 +40,7 @@ export interface ConfirmRequest {
     tool: string;
     summary: string;
     origin?: string;
+    sensitive?: boolean;
 }
 
 export type Args = Record<string, unknown>;
