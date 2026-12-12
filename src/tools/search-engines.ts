@@ -70,7 +70,7 @@ function finish(candidates: Candidate[], unwrap: (url: URL) => string | undefine
         target.hash = '';
         if (seen.has(target.href) || !candidate.title) continue;
         seen.add(target.href);
-        results.push({ title: candidate.title, url: target.href, snippet: candidate.snippet, site: target.hostname.replace(/^www\./, '') });
+        results.push({ title: candidate.title, url: target.href, snippet: candidate.snippet.replace(/\s*Read more$/, ''), site: target.hostname.replace(/^www\./, '') });
     }
     return results;
 }

@@ -237,3 +237,9 @@ test('Google keeps a lone result', () => {
     const page = parseHtml('<div id="rso"><div class="g"><a href="https://lone.example/"><h3>Lone</h3></a></div></div>', 'https://www.google.com/search?q=lone');
     expect(engine('google').parse(page)).toEqual({ results: [{ title: 'Lone', url: 'https://lone.example/', snippet: '', site: 'lone.example' }] });
 });
+
+test('drops the trailing "Read more" Bing appends to a snippet', () => {
+    const results = engine('bing').parse(parseHtml('<ol id="b_results"><li class="b_algo"><h2><a href="https://bun.sh/">Bun</a></h2><p>A fast runtime …Read more</p></li></ol>', 'https://www.bing.com/search?q=bun'));
+
+    expect(results.results[0]!.snippet).toBe('A fast runtime …');
+});
