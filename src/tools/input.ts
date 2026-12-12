@@ -23,7 +23,6 @@ async function freshRefs(tab: WorkTab) {
     }
 }
 
-/** Scrolls the element with the ref into view and returns its center in viewport CSS pixels. */
 export async function locate(tab: WorkTab, ref: string): Promise<ElementTarget> {
     const found = await runInTab(tab, locateRef, ref);
     if (!found) {

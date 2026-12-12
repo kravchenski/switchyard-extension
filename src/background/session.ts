@@ -80,14 +80,12 @@ export async function sessionTabs(): Promise<WorkTab[]> {
     return await chrome.tabs.query({ groupId }) as WorkTab[];
 }
 
-/** The session tab tools default to: the current tab when it is in the group, else the group's first tab. */
 export async function sessionTab() {
     const tabs = await sessionTabs();
     const { currentTabId } = await readState();
     return tabs.find(tab => tab.id === currentTabId) ?? tabs[0];
 }
 
-/** Opens a tab in the session group, makes it current and remembers that the agent owns it. */
 export async function openSessionTab(url: string | undefined, context: Pick<ToolContext, 'source'>) {
     const groupId = await sessionGroupId();
     const windowId = groupId === undefined ? undefined : (await chrome.tabGroups.get(groupId)).windowId;

@@ -6,10 +6,6 @@ const START_TIMEOUT_MS = 2_000;
 
 type Outcome = 'started' | 'dialog' | 'quiet';
 
-/**
- * Starts a navigation and waits for it to load. A page with unsaved changes can answer with a "Leave site?"
- * prompt; it is accepted only with force, otherwise dismissed and reported to the model.
- */
 export async function leaveAndLoad(tab: WorkTab, start: () => Promise<unknown>, force: boolean) {
     if (!isScriptable(tab.url)) {
         await start();

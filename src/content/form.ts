@@ -1,12 +1,9 @@
-// Injected with chrome.scripting.executeScript, so it must be self-contained.
-
 export interface FormResult {
     ok: boolean;
     error?: string;
     description?: string;
 }
 
-/** Sets a form control the way a person would leave it, so framework-managed state sees the change. */
 export function setFormValue(ref: string, value: string | boolean | number): FormResult {
     const selector = `[data-sy-ref="${CSS.escape(ref)}"]`;
     const find = (root: Document | ShadowRoot): Element | null => {

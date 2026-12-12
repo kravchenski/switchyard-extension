@@ -101,7 +101,6 @@ export function chatStream(settings: Settings): ChatStream {
     };
 }
 
-/** One non-streamed reply, for short side tasks such as ranking find results. */
 export async function completeChat(settings: Settings, chat: ChatRequest, signal: AbortSignal): Promise<string> {
     const response = await request(settings, '/v1/chat/completions', {
         method: 'POST',

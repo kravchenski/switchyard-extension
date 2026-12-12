@@ -22,7 +22,6 @@ async function scales() {
     return (stored[SCALES_KEY] as Record<string, number> | undefined) ?? {};
 }
 
-/** Coordinates the model reads off the last screenshot of a tab, converted to viewport CSS pixels. */
 export async function toViewport(tabId: number, [x, y]: [number, number]): Promise<Point> {
     const scale = (await scales())[tabId] ?? 1;
     return { x: Math.round(x / scale), y: Math.round(y / scale) };
@@ -53,7 +52,6 @@ function withImage(info: Record<string, unknown>, data: string): ToolResult {
     return { content: [...json(info).content, { type: 'image', data, mimeType: 'image/jpeg' }] };
 }
 
-/** Captures the viewport so one image pixel is one CSS pixel, or less for very large viewports. */
 export async function screenshot(tab: WorkTab) {
     const { viewport, bitmap } = await capture(tab);
     const image = await encode(bitmap, [0, 0, bitmap.width, bitmap.height], fit(viewport.width, viewport.height));
@@ -68,7 +66,6 @@ export async function screenshot(tab: WorkTab) {
     }, image.data);
 }
 
-/** Captures one region of the viewport at the device's full resolution, for reading small details. */
 export async function zoom(tab: WorkTab, region: [number, number, number, number]) {
     const start = await toViewport(tab.id, [region[0], region[1]]);
     const end = await toViewport(tab.id, [region[2], region[3]]);

@@ -129,7 +129,6 @@ function score(query: Query, candidate: FindCandidate): RankedMatch | undefined 
     return { candidate, score: value, coverage };
 }
 
-/** Scores page elements against a plain-language description; ties keep page order. */
 export function rankCandidates(query: string, candidates: FindCandidate[]) {
     const parsed = parseQuery(query);
     const matches = candidates
@@ -141,7 +140,6 @@ export function rankCandidates(query: string, candidates: FindCandidate[]) {
     return { matches, ambiguous };
 }
 
-/** Puts the refs a model picked first, keeping only refs that were offered, then the rest in lexical order. */
 export function applyModelOrder(matches: RankedMatch[], refs: string[]) {
     const byRef = new Map(matches.map(match => [match.candidate.ref, match]));
     const picked = [...new Set(refs)].flatMap(ref => byRef.get(ref) ?? []);

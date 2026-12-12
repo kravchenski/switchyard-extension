@@ -6,7 +6,6 @@ export interface SnapshotOptions {
     maxChars: number;
     depth?: number;
     rootRef?: string;
-    /** Return every visible control, heading and image as a find candidate instead of an outline. */
     candidates?: boolean;
     /** Briefly let action-triggered rendering and lazy loading finish before reading. */
     settle?: boolean;

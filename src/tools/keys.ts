@@ -62,14 +62,12 @@ function modifierBits(parts: string[], source: string) {
     return modifiers;
 }
 
-/** Parses held modifiers such as "ctrl+shift" into CDP modifier bits. */
 export function parseModifiers(text: string) {
     return modifierBits(text.split('+').map(part => part.trim()).filter(Boolean), text);
 }
 
 const ZOOM_KEYS = new Set(['+', '=', '-', '_', '0']);
 
-/** Control or Command with plus, minus or zero changes the page zoom, which breaks screenshot coordinates. */
 export function isZoomShortcut(press: KeyPress) {
     return (press.modifiers & (MODIFIERS.control! | MODIFIERS.meta!)) !== 0 && ZOOM_KEYS.has(press.key);
 }
