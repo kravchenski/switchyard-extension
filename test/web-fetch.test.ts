@@ -179,8 +179,21 @@ describe('web_fetch', () => {
 });
 
 describe('time limits and stopping', () => {
+    test('asks Exa soon after a site stays silent instead of waiting the whole page time', async () => {
+        WEB_TIMEOUTS.directMs = 20;
+        WEB_TIMEOUTS.fetchMs = 5_000;
+        fake.pages = { 'https://silent.example/': { hang: true } };
+        WEB_IO.exa = async () => '# Silent\nURL: https://silent.example/\n\nRead through Exa.';
+        const started = Date.now();
+
+        const [page] = await fetchPages(['https://silent.example/']);
+
+        expect(page.via).toBe('exa');
+        expect(Date.now() - started).toBeLessThan(1_000);
+    });
+
     test('gives up on a page that does not answer in time', async () => {
-        WEB_TIMEOUTS.fetchMs = 20;
+        WEB_TIMEOUTS.directMs = 20;
         fake.pages = { 'https://stuck.example/': { hang: true }, 'https://fine.example/': article('Fine') };
 
         const [stuck, fine] = await fetchPages(['https://stuck.example/', 'https://fine.example/']);

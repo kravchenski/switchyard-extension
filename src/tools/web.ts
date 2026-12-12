@@ -32,7 +32,7 @@ interface Skipped {
 
 const SEARCH_URLS_KEY = 'webSearchUrls';
 const MAX_REMEMBERED_URLS = 500;
-export const WEB_TIMEOUTS = { searchMs: 10_000, fetchMs: 15_000 };
+export const WEB_TIMEOUTS = { searchMs: 10_000, directMs: 6_000, fetchMs: 15_000 };
 export const WEB_IO = {
     fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
     parse: (html: string, url: string) => parseInOffscreen(html, url),
@@ -260,7 +260,7 @@ async function readWithExa(target: string, maxChars: number, stop: AbortSignal |
 async function fetchPage(url: string, target: string, maxChars: number, stop: AbortSignal | undefined): Promise<FetchedPage> {
     let direct: FetchedPage;
     try {
-        const page = await withDeadline(WEB_TIMEOUTS.fetchMs, stop, 'The page did not answer in time', signal => readPage(target, signal));
+        const page = await withDeadline(WEB_TIMEOUTS.directMs, stop, 'The page did not answer in time', signal => readPage(target, signal));
         direct = { url, title: page.title, text: truncate(page.text, maxChars) };
         if (page.text.length >= THIN_PAGE_CHARS) return direct;
     } catch (error) {
@@ -288,7 +288,7 @@ async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Prom
 
 export const webFetch: Tool = {
     name: 'web_fetch',
-    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.fetchMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Pages that refuse the request or render their text with JavaScript are read through Exa instead ("via": "exa"). Local and private network addresses are refused. Pages that refuse the request or render their text with JavaScript are read through Exa instead (\"via\": \"exa\"). Urls from web_search results open directly; any other url asks the user first. ${UNTRUSTED}`,
+    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.directMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Pages that refuse the request or render their text with JavaScript are read through Exa instead ("via": "exa"). Local and private network addresses are refused. Pages that refuse the request or render their text with JavaScript are read through Exa instead (\"via\": \"exa\"). Urls from web_search results open directly; any other url asks the user first. ${UNTRUSTED}`,
     inputSchema: {
         type: 'object',
         properties: {
