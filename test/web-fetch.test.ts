@@ -206,6 +206,19 @@ describe('web_fetch', () => {
         expect(fake.requests.map(request => request.url)).toEqual(['https://docs.example/forms/d/1/viewform']);
     });
 
+    test('shows the canonical address and its ASCII host when asking about a lookalike domain', async () => {
+        fake.approve = false;
+        await fetchPages(['https://www.\u0430pple.com/?q=secret', 'https://evil.example\\@trusted.example/']);
+
+        const [lookalike, backslash] = fake.confirms;
+        expect(lookalike!.summary).toContain('https://www.xn--pple-43d.com/?q=secret');
+        expect(lookalike!.summary).toContain('Site: www.xn--pple-43d.com');
+        expect(lookalike!.summary).not.toContain('\u0430');
+        expect(lookalike!.origin).toBe('https://www.xn--pple-43d.com');
+        expect(backslash!.summary).toContain('Site: evil.example');
+        expect(backslash!.origin).toBe('https://evil.example');
+    });
+
     test('reads an allowed url again in the same session without asking', async () => {
         fake.pages = { 'https://other.example/': article('Other') };
 
