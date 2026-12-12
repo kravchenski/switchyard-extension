@@ -142,6 +142,14 @@ test('input is refused on pages that are not http or https', async () => {
     expect(mouseEvents()).toEqual([]);
 });
 
+test('no computer action reads or touches pages that are not http or https', async () => {
+    tab.url = 'file:///home/me/.env';
+    for (const args of [{ action: 'screenshot' }, { action: 'zoom', region: [0, 0, 5, 5] }, { action: 'scroll', scroll_direction: 'down' }, { action: 'hover', coordinate: [1, 1] }]) {
+        expect((await registry.call('computer', { tabId: tab.id, ...args }, context)).isError).toBe(true);
+    }
+    expect(fake.commands).toEqual([]);
+});
+
 test('key presses space-separated combos, repeated', async () => {
     await run({ action: 'key', text: 'ctrl+a Delete', repeat: 2 });
     const downs = commandsOf('Input.dispatchKeyEvent').filter(params => params!.type !== 'keyUp').map(params => [params!.key, params!.modifiers]);

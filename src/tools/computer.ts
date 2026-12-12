@@ -1,4 +1,4 @@
-import { ensureSiteAllowed } from '../background/permissions.ts';
+import { ensureSiteAllowed, webOrigin } from '../background/permissions.ts';
 import { workTab, type WorkTab } from '../background/session.ts';
 import { clickAt, dragBetween, hoverAt, insertText, locate, pressKeys, settle, viewportSize, wheelAt, type Point } from './input.ts';
 import { isZoomShortcut, parseKeySequence, parseModifiers } from './keys.ts';
@@ -172,6 +172,7 @@ export const computer: Tool = {
     },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
+        if (args.action !== 'wait') webOrigin(tab.url);
         return HANDLERS[args.action as Action](tab, args, context);
     },
 };
