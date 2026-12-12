@@ -19,22 +19,22 @@ test('encyclopedias, journals and record keepers are reference sources', () => {
     expect(sourceKind('https://www.guinnessworldrecords.com/world-records/largest-needlework')).toBe('reference');
 });
 
-test('museums are reference sources only under the .museum domain or an official suffix', () => {
+test('museums are reference sources only under the .museum domain, an official suffix or a listed museum domain', () => {
     expect(sourceKind('https://www.amnh.museum/')).toBe('reference');
     expect(sourceKind('https://www.britishmuseum.org/collection')).toBe('reference');
     expect(sourceKind('https://museum.si.edu/')).toBe('official');
     expect(sourceKind('https://evilmuseum.com/')).toBe('unrated');
-    expect(sourceKind('https://www.museums.by/muzei/nesvizhskiy-zamok/')).toBe('unrated');
-    expect(sourceKind('https://niasvizh.museum.by/')).toBe('unrated');
+    expect(sourceKind('https://www.museums.by/muzei/nesvizhskiy-zamok/')).toBe('reference');
+    expect(sourceKind('https://niasvizh.museum.by/')).toBe('reference');
     expect(sourceKind('https://museumshop.example/')).toBe('unrated');
 });
 
-test('repository and scholar labels earn no trust on a domain anyone can register', () => {
+test('repository and scholar labels earn no trust on a domain anyone can register, only listed universities do', () => {
     expect(sourceKind('https://scholar.evil.com/paper')).toBe('unrated');
     expect(sourceKind('https://repo.evil.com/handle/1')).toBe('unrated');
     expect(sourceKind('https://repository.example.net/')).toBe('unrated');
-    expect(sourceKind('https://rep.bntu.by/handle/data/114171')).toBe('unrated');
-    expect(sourceKind('https://elib.bsu.by/handle/1')).toBe('unrated');
+    expect(sourceKind('https://rep.bntu.by/handle/data/114171')).toBe('reference');
+    expect(sourceKind('https://elib.bsu.by/handle/1')).toBe('reference');
     expect(sourceKind('https://dspace.mit.edu/handle/1')).toBe('official');
     expect(sourceKind('https://eprints.ox.ac.uk/1')).toBe('official');
 });

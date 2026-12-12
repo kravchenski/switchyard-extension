@@ -10,7 +10,7 @@ const REFERENCE = [
     'doi.org', 'pubmed.ncbi.nlm.nih.gov', 'thelancet.com', 'nejm.org', 'bmj.com', 'plos.org', 'cell.com', 'pnas.org',
     'un.org', 'unesco.org', 'worldbank.org', 'imf.org', 'oecd.org', 'guinnessworldrecords.com', 'ourworldindata.org',
     'developer.mozilla.org', 'w3.org', 'ietf.org', 'rfc-editor.org', 'iso.org', 'merriam-webster.com', 'oed.com',
-    'britishmuseum.org',
+    'britishmuseum.org', 'museums.by', 'museum.by', 'nlb.by', 'bsu.by', 'bntu.by', 'bsuir.by', 'bsatu.by',
 ];
 
 const NEWS = [
