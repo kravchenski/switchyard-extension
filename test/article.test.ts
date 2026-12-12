@@ -154,3 +154,20 @@ test('ignores author meta tags that are only links', () => {
 
     expect(extractArticle(page).byline).toBe('Ada Lovelace');
 });
+
+test('a landing page made of many short sections is read whole, not just its largest block', () => {
+    const page = parseHtml(`
+        <title>Bun</title>
+        <section><h1>A fast all-in-one JavaScript runtime</h1><p>Bundle, install and run JavaScript and TypeScript, all in one tool.</p></section>
+        <section><h2>Install</h2><p>Install Bun on macOS, Linux and Windows with one command.</p></section>
+        <section><h2>Test runner</h2><p>Run Jest-compatible tests with snapshots, mocks and watch mode.</p></section>
+        <section><h2>Package manager</h2><p>Install packages from npm many times faster than other clients.</p></section>
+        <div><pre>import { s3, sql } from "bun", which reads files, queries tables, and signs urls, quickly, safely, everywhere, always, in one line, with no setup, at all</pre></div>
+    `, 'https://bun.sh/');
+
+    const text = extractArticle(page).text;
+
+    expect(text).toContain('# A fast all-in-one JavaScript runtime');
+    expect(text).toContain('## Test runner');
+    expect(text).toContain('Install packages from npm');
+});

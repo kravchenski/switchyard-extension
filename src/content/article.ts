@@ -91,7 +91,8 @@ function semanticRoot(root: PageNode) {
 function contentRoot(root: PageNode) {
     const semantic = semanticRoot(root);
     if (semantic && textLength(semantic) * 4 >= textLength(root)) return semantic;
-    return densest(root);
+    const best = densest(root);
+    return textLength(best) * 3 >= textLength(root) ? best : root;
 }
 
 function hasBlocks(node: PageNode): boolean {
