@@ -35,7 +35,7 @@ export function pageDocument(limits = { maxNodes: 40_000, maxChars: 2_000_000 })
             if (nodes >= limits.maxNodes || chars >= limits.maxChars) break;
             if (child.nodeType === Node.TEXT_NODE) {
                 const value = (child.nodeValue ?? '').replace(/\s+/g, ' ');
-                if (value.trim()) {
+                if (value.trim() || children.length) {
                     children.push(value);
                     chars += value.length;
                 }
@@ -81,6 +81,7 @@ export function findFirst(node: PageNode, match: (node: PageNode) => boolean) {
 
 export function textOf(node: PageChild): string {
     if (!isNode(node)) return node;
+    if (node.tag === 'br') return ' ';
     return node.children.map(textOf).join('');
 }
 

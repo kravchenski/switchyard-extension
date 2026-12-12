@@ -34,12 +34,13 @@ export function parseHtml(html: string, url = 'https://example.com/'): PageDocum
     const meta: Record<string, string> = {};
     let title = '';
     let inTitle = false;
-    for (const token of html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<\/?([a-zA-Z][\w-]*)([^>]*)>|([^<]+)/g)) {
+    for (const token of html.matchAll(/<!--[\s\S]*?-->|<\/?([a-zA-Z][\w-]*)([^>]*)>|([^<]+)/g)) {
         const top = stack[stack.length - 1]!;
+        if (token[0].startsWith('<!--')) continue;
         if (token[3] !== undefined) {
             const value = decode(token[3]).replace(/\s+/g, ' ');
             if (inTitle) title += value;
-            else if (!top.dropped && value.trim()) top.node.children.push(value);
+            else if (!top.dropped && (value.trim() || top.node.children.length)) top.node.children.push(value);
             continue;
         }
         const tag = token[1]!.toLowerCase();

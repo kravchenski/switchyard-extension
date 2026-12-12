@@ -171,3 +171,12 @@ test('a landing page made of many short sections is read whole, not just its lar
     expect(text).toContain('## Test runner');
     expect(text).toContain('Install packages from npm');
 });
+
+test('keeps the space between words that markup splits into separate nodes', () => {
+    const page = parseHtml('<article><h1>Bun is a fast<br>JavaScript runtime</h1><p>Use<!-- --> <code>bun install</code> <!-- -->or<!-- --> <code>bun test</code> in an existing Node.js project, today, with no changes, at all.</p></article>', 'https://bun.sh/');
+
+    const text = extractArticle(page).text;
+
+    expect(text).toContain('# Bun is a fast JavaScript runtime');
+    expect(text).toContain('Use bun install or bun test in an existing');
+});
