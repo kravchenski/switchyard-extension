@@ -30,12 +30,39 @@ async function allowOpening(url: string, tool: string, context: ToolContext) {
     await ensureUrlAllowed(url, tool, `Open ${shortUrl(url)}`, context);
 }
 
-async function allowLanding(requested: string, tabId: number, tool: string, context: ToolContext, leave: () => Promise<unknown>) {
+type Direction = 'back' | 'forward';
+
+interface Landing {
+    tool: string;
+    expected: string | undefined;
+    stalled?: { before: string | undefined; message: string };
+    question: (origin: string) => string;
+}
+
+function urlLanding(tool: string, requested: string, before: string | undefined): Landing {
+    return {
+        tool,
+        expected: originOf(requested),
+        stalled: { before, message: `${shortUrl(requested)} did not load in time. The tab is still on its previous page.` },
+        question: origin => `${shortUrl(requested)} redirected to ${origin}. Allow Switchyard to read and act on ${origin}?`,
+    };
+}
+
+function historyLanding(direction: Direction, before: string | undefined): Landing {
+    return {
+        tool: 'navigate',
+        expected: originOf(before),
+        question: origin => `Went ${direction} to ${origin}. Allow Switchyard to read and act on ${origin}?`,
+    };
+}
+
+async function allowLanding(tabId: number, landing: Landing, context: ToolContext, leave: () => Promise<unknown>) {
     const landed = await chrome.tabs.get(tabId);
-    if (originOf(landed.url) === originOf(requested)) return;
+    if (originOf(landed.url) === landing.expected) return;
+    if (landing.stalled && landed.url === landing.stalled.before) throw new ToolError(landing.stalled.message);
     try {
         const origin = webOrigin(landed.url);
-        await ensureOriginAllowed(origin, tool, `${shortUrl(requested)} redirected to ${origin}. Allow Switchyard to read and act on ${origin}?`, context);
+        await ensureOriginAllowed(origin, landing.tool, landing.question(origin), context);
     } catch (error) {
         await leave();
         throw error;
@@ -47,8 +74,12 @@ async function closeTab(tabId: number) {
     await forgetTabs([tabId]);
 }
 
-async function goBack(tabId: number) {
-    await chrome.tabs.goBack(tabId).catch(() => undefined);
+function goThroughHistory(tabId: number, direction: Direction) {
+    return direction === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId);
+}
+
+async function move(tabId: number, direction: Direction) {
+    await goThroughHistory(tabId, direction).catch(() => undefined);
     await waitForLoad(tabId);
 }
 
@@ -83,7 +114,7 @@ export const tabsCreate: Tool = {
         const url = typeof args.url === 'string' ? navigationUrl(args.url) : undefined;
         if (url) await allowOpening(url, 'tabs_create', context);
         const tab = await openSessionTab(url, context);
-        if (url) await allowLanding(url, tab.id, 'tabs_create', context, () => closeTab(tab.id));
+        if (url) await allowLanding(tab.id, urlLanding('tabs_create', url, undefined), context, () => closeTab(tab.id));
         return json(await describeTab(await chrome.tabs.get(tab.id)));
     },
 };
@@ -116,7 +147,7 @@ export const tabsClose: Tool = {
 
 export const navigate: Tool = {
     name: 'navigate',
-    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result. If the page redirects to another site, the user is asked about that site and the tab goes back when they decline.',
+    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result. If the page redirects to another site, or back / forward lands on another site, the user is asked about that site and the tab moves back the way it came when they decline. A page that does not load in time is reported as an error.',
     inputSchema: {
         type: 'object',
         properties: {
@@ -129,17 +160,19 @@ export const navigate: Tool = {
     async run(args, context) {
         const target = (args.url as string).trim();
         const explicit = args.tabId as number | undefined;
-        const history = target === 'back' || target === 'forward';
-        if (history && explicit === undefined) throw new ToolError(`navigate "${target}" needs a tabId`);
-        const url = history ? undefined : navigationUrl(target);
+        const direction = target === 'back' || target === 'forward' ? target : undefined;
+        if (direction && explicit === undefined) throw new ToolError(`navigate "${target}" needs a tabId`);
+        const url = direction ? undefined : navigationUrl(target);
         if (url) await allowOpening(url, 'navigate', context);
         const existing = explicit !== undefined ? explicit : (await sessionTab())?.id;
         const tab = existing === undefined ? await openSessionTab(url, context) : await workTab(existing, context);
+        const before = existing === undefined ? undefined : tab.url;
         if (existing !== undefined) {
-            const start = url ? () => chrome.tabs.update(tab.id, { url }) : target === 'back' ? () => chrome.tabs.goBack(tab.id) : () => chrome.tabs.goForward(tab.id);
+            const start = direction ? () => goThroughHistory(tab.id, direction) : () => chrome.tabs.update(tab.id, { url });
             await leaveAndLoad(tab, start, args.force === true, context);
         }
-        if (url) await allowLanding(url, tab.id, 'navigate', context, () => existing === undefined ? closeTab(tab.id) : goBack(tab.id));
+        if (url) await allowLanding(tab.id, urlLanding('navigate', url, before), context, () => existing === undefined ? closeTab(tab.id) : move(tab.id, 'back'));
+        if (direction) await allowLanding(tab.id, historyLanding(direction, before), context, () => move(tab.id, direction === 'back' ? 'forward' : 'back'));
         const loaded = await chrome.tabs.get(tab.id);
         await markActive(loaded as WorkTab, context.source);
         const result = { tabId: loaded.id, ...await tabView(loaded) };

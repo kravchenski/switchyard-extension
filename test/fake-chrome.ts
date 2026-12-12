@@ -48,6 +48,7 @@ export const fake = {
     beforeUnload: new Set<number>(),
     history: new Map<number, { back: string[]; forward: string[] }>(),
     redirects: new Map<string, string>(),
+    stalled: new Set<string>(),
     nextTabId: 100,
     nextGroupId: 1,
 };
@@ -66,6 +67,7 @@ export function resetChrome() {
     fake.beforeUnload.clear();
     fake.history.clear();
     fake.redirects.clear();
+    fake.stalled.clear();
     fake.nextTabId = 100;
     fake.nextGroupId = 1;
 }
@@ -102,6 +104,10 @@ function navigateTab(tab: FakeTab, url: string) {
     const history = fake.history.get(tab.id) ?? { back: [], forward: [] };
     fake.history.set(tab.id, history);
     const go = () => {
+        if (fake.stalled.has(url)) {
+            events.updated.fire(tab.id, { status: 'loading' }, { ...tab });
+            return;
+        }
         history.back.push(tab.url);
         history.forward = [];
         finishNavigation(tab, url);
