@@ -64,7 +64,15 @@ Skills are instructions the agent loads with `use_skill` when a task fits, the w
 The model picker in the composer switches between Switchyard's `agent`, `auto` and `vision` routing and the models it lists.
 
 <div align="center">
-<img src="docs/images/settings.jpg" alt="Settings: Switchyard address, API key, ask before acting on a new site, and the coding agents section with bridge status and the claude mcp add command" width="420">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sidepanel-dark.png">
+  <img src="docs/images/sidepanel-light.png" alt="Side panel: tool calls the agent ran on a flights page, the answer with a table, a question with numbered options and the prompt asking to allow clicking and typing on www.example.com" width="300">
+</picture>
+&nbsp;
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-dark.png">
+  <img src="docs/images/settings-light.png" alt="Settings: Switchyard address, API key, Exa key for web search, ask before acting on a new site, and the coding agents section with bridge status and the claude mcp add command" width="330">
+</picture>
 </div>
 
 ## Coding agents (MCP)
