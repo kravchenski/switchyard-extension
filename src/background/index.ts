@@ -16,7 +16,7 @@ import { chatStream, listModels } from './gateway.ts';
 import { addPanel, confirmInPanel, hasPanel, postToPanels, resolveConfirm } from './panel.ts';
 import { bridgeDecision } from './permissions.ts';
 import { setPanelRunning, watchTabs } from './presence.ts';
-import { adoptActiveTab, resolveTab, sessionGroupId } from './session.ts';
+import { sessionTab } from './session.ts';
 
 export const tools = new ToolRegistry().register(...TAB_TOOLS, computer, ...PAGE_TOOLS, formInput, uploadFile, createFile, askUser, useSkill);
 tools.register(browserBatch(tools));
@@ -97,12 +97,15 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === 'bridge') settingsReady.then(() => bridge.ensure());
 });
 
+function tabLine(tab: chrome.tabs.Tab | undefined) {
+    return tab ? `${tab.id} "${tab.title ?? ''}" ${tab.url ?? ''}` : 'none';
+}
+
 async function describeEnvironment() {
-    const tab = await resolveTab().catch(() => undefined);
-    const groupId = await sessionGroupId();
+    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     return [
-        `Current tab: ${tab ? `${tab.id} "${tab.title ?? ''}" ${tab.url ?? ''}` : 'none'}`,
-        `Switchyard tab group: ${groupId ?? 'not created yet'}`,
+        `Current session tab: ${tabLine(await sessionTab())}`,
+        `User's active tab: ${tabLine(active)}`,
         `Attached files: ${attachmentNames().join(', ') || 'none'}`,
         `Date: ${new Date().toString()}`,
     ].join('\n');
@@ -158,7 +161,6 @@ chrome.runtime.onConnect.addListener((port) => {
                 break;
             case 'chat':
                 if (agent.running) break;
-                if (!transcript.length) await adoptActiveTab().catch(console.error);
                 addAttachments(message.attachments ?? []);
                 await agent.send(message.text, message.attachments);
                 break;

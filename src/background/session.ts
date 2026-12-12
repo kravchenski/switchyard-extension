@@ -129,17 +129,6 @@ export async function addToSessionGroup(tabIds: number[]) {
     return created;
 }
 
-/** Starts a panel session in the active tab: it becomes current and joins the session group. */
-export async function adoptActiveTab() {
-    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (active?.id === undefined) return undefined;
-    await setCurrentTab(active.id);
-    if (active.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE && isScriptable(active.url)) {
-        await addToSessionGroup([active.id]);
-    }
-    return active;
-}
-
 export function isScriptable(url: string | undefined) {
     return !!url && /^https?:/.test(url);
 }

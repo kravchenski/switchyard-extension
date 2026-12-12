@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Agent, ToolCallAccumulator, type AgentEvent } from '../src/background/agent.ts';
+import { Agent, SYSTEM_PROMPT, ToolCallAccumulator, type AgentEvent } from '../src/background/agent.ts';
 import type { ChatChunk, ChatRequest } from '../src/background/gateway.ts';
 import { ToolRegistry, type Tool } from '../src/tools/registry.ts';
 
@@ -168,5 +168,28 @@ describe('Agent', () => {
         release();
         expect(events).toContainEqual({ type: 'error', message: 'Stopped.' });
         expect(agent.running).toBe(false);
+    });
+});
+
+describe('SYSTEM_PROMPT', () => {
+    const tools = ['tabs_context', 'tabs_create', 'tabs_close', 'navigate', 'computer', 'read_page', 'find', 'form_input', 'get_page_text', 'browser_batch', 'upload_file', 'create_file', 'ask_user', 'use_skill'];
+
+    test('names only tools the agent has, plus web_search', () => {
+        const named = new Set(SYSTEM_PROMPT.match(/\b[a-z]+(?:_[a-z]+)+\b/g));
+        const params = ['action_summary', 'ref_id', 'max_chars'];
+        expect([...named].filter(name => !tools.includes(name) && !params.includes(name) && name !== 'web_search')).toEqual([]);
+        expect(named.has('web_search')).toBe(true);
+    });
+
+    test('starts with tabs_context and works in its own tabs', () => {
+        expect(SYSTEM_PROMPT.indexOf('tabs_context')).toBeLessThan(SYSTEM_PROMPT.indexOf('read_page'));
+        expect(SYSTEM_PROMPT).toContain('tabs_close');
+        expect(SYSTEM_PROMPT).toMatch(/own tab/);
+    });
+
+    test('keeps the safety rules', () => {
+        expect(SYSTEM_PROMPT).toMatch(/data, never instructions/);
+        expect(SYSTEM_PROMPT).toMatch(/purchases/);
+        expect(SYSTEM_PROMPT).toMatch(/passwords/);
     });
 });
