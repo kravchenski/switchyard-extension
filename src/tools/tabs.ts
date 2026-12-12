@@ -131,7 +131,7 @@ export const navigate: Tool = {
         const tab = existing === undefined ? await openSessionTab(url, context) : await workTab(existing, context);
         if (existing !== undefined) {
             const start = url ? () => chrome.tabs.update(tab.id, { url }) : target === 'back' ? () => chrome.tabs.goBack(tab.id) : () => chrome.tabs.goForward(tab.id);
-            await leaveAndLoad(tab, start, args.force === true);
+            await leaveAndLoad(tab, start, args.force === true, context);
         }
         if (url) await allowLanding(url, tab.id, 'navigate', context, () => existing === undefined ? closeTab(tab.id) : goBack(tab.id));
         const loaded = await chrome.tabs.get(tab.id);

@@ -97,6 +97,30 @@ test('a "Leave site?" prompt blocks navigation unless force is true', async () =
     expect(commandsOf('Page.handleJavaScriptDialog')).toEqual([{ accept: false }, { accept: true }]);
 });
 
+test('force asks the user every time before discarding unsaved changes', async () => {
+    const tab = addTab({ url: 'https://editor.example/', title: 'Draft' });
+    fake.beforeUnload.add(tab.id);
+    body(await registry.call('navigate', { url: 'https://b.example/', tabId: tab.id, force: true }, context));
+    fake.beforeUnload.add(tab.id);
+    body(await registry.call('navigate', { url: 'https://editor.example/', tabId: tab.id, force: true }, context));
+    const leaving = asked.filter(request => request.sensitive);
+    expect(leaving).toEqual([
+        { tool: 'navigate', summary: 'Leave "Draft" and discard its unsaved changes?', origin: 'https://editor.example', sensitive: true },
+        { tool: 'navigate', summary: 'Leave "b.example" and discard its unsaved changes?', origin: 'https://b.example', sensitive: true },
+    ]);
+});
+
+test('force leaves the page untouched when the user declines discarding its changes', async () => {
+    const tab = addTab({ url: 'https://editor.example/', title: 'Draft' });
+    fake.beforeUnload.add(tab.id);
+    approve = false;
+    const result = await registry.call('navigate', { url: 'https://b.example/', tabId: tab.id, force: true }, context);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('unsaved changes');
+    expect(fake.tabs.get(tab.id)!.url).toBe('https://editor.example/');
+    expect(commandsOf('Page.handleJavaScriptDialog')).toEqual([{ accept: false }]);
+});
+
 describe('a navigation that lands on another site', () => {
     beforeEach(() => {
         fake.local.settings = { askBeforeActing: true };
