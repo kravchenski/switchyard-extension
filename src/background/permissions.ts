@@ -1,8 +1,12 @@
 import { ToolError, type ConfirmRequest, type ToolContext } from '../tools/registry.ts';
 import { loadSettings } from '../shared/settings.ts';
-import { originOf } from './session.ts';
+import { isScriptable, originOf } from './session.ts';
 
 const STORAGE_KEY = 'approvedOrigins';
+const NOT_APPROVED = 'not approved yet; reading it will ask';
+const NOT_WEB = 'not an http or https page; Switchyard does not read it';
+
+export type TabView = { title?: string; url?: string } | { origin?: string; note: string };
 
 async function approvedOrigins() {
     const stored = await chrome.storage.session.get(STORAGE_KEY);
@@ -43,4 +47,29 @@ export async function ensureOriginAllowed(origin: string, tool: string, question
     const ok = await context.confirm({ tool, summary: question, origin });
     if (!ok) throw new ToolError(`The user did not allow acting on ${origin}`);
     await chrome.storage.session.set({ [STORAGE_KEY]: [...approved, origin] });
+}
+
+export async function isApproved(url: string | undefined) {
+    if (!(await loadSettings()).askBeforeActing) return true;
+    const origin = isScriptable(url) ? originOf(url) : undefined;
+    return !!origin && (await approvedOrigins()).includes(origin);
+}
+
+function siteOf(url: string | undefined) {
+    try {
+        const parsed = new URL(url ?? '');
+        return parsed.host ? `${parsed.protocol}//${parsed.host}` : parsed.protocol;
+    } catch {
+        return undefined;
+    }
+}
+
+export async function tabView(tab: chrome.tabs.Tab): Promise<TabView> {
+    if (await isApproved(tab.url)) return { title: tab.title, url: tab.url };
+    return { origin: siteOf(tab.url), note: isScriptable(tab.url) ? NOT_APPROVED : NOT_WEB };
+}
+
+export async function tabLabel(tab: chrome.tabs.Tab) {
+    const view = await tabView(tab);
+    return 'note' in view ? view.origin ?? 'a tab without an address' : `"${view.title ?? view.url}"`;
 }

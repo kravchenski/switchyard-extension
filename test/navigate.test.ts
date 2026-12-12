@@ -2,7 +2,7 @@ import { addTab, commandsOf, fake, resetChrome } from './fake-chrome.ts';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
 import { TAB_TOOLS } from '../src/tools/tabs.ts';
-import { ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
+import { ToolError, ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
 
 const registry = new ToolRegistry().register(...TAB_TOOLS);
 let asked: ConfirmRequest[];
@@ -134,7 +134,7 @@ describe('a navigation that lands on another site', () => {
         const result = await registry.call('navigate', { url: 'https://login.example/', tabId: tab.id }, context);
         expect(result.isError).toBe(true);
         expect(asked[2]).toMatchObject({ tool: 'navigate', origin: 'https://intranet.example' });
-        expect(asked[2]!.summary).toBe('https://login.example/ redirected to https://intranet.example/home. Allow Switchyard to read and act on https://intranet.example?');
+        expect(asked[2]!.summary).toBe('https://login.example/ redirected to https://intranet.example. Allow Switchyard to read and act on https://intranet.example?');
         expect(fake.tabs.get(tab.id)!.url).toBe('https://start.example/next');
     });
 
@@ -178,4 +178,109 @@ describe('a navigation that lands on another site', () => {
         expect((await registry.call('tabs_create', { url: 'https://login.example/' }, context)).isError).toBe(true);
         expect(fake.tabs.size).toBe(1);
     });
+});
+
+describe('a tab on a site that is not approved', () => {
+    const NOTE = 'not approved yet; reading it will ask';
+
+    beforeEach(() => {
+        fake.local.settings = { askBeforeActing: true };
+        fake.session.approvedOrigins = ['https://shop.example', 'https://login.example'];
+    });
+
+    test('navigate back within that site shows only its origin', async () => {
+        const tab = addTab({ url: 'https://bank.example/account?id=42', title: 'Account 42' });
+        fake.history.set(tab.id, { back: ['https://bank.example/login?user=me'], forward: [] });
+
+        const result = body(await registry.call('navigate', { url: 'back', tabId: tab.id }, context));
+
+        expect(result).toEqual({ tabId: tab.id, origin: 'https://bank.example', note: NOTE });
+    });
+
+    test('the unsaved-changes prompt names that site by its origin only', async () => {
+        const tab = addTab({ url: 'https://bank.example/transfer?to=me', title: 'Transfer draft' });
+        fake.beforeUnload.add(tab.id);
+        answers = [false];
+
+        await registry.call('navigate', { url: 'https://shop.example/', tabId: tab.id, force: true }, context);
+
+        expect(asked.map(request => request.summary)).toEqual(['Leave https://bank.example and discard its unsaved changes?']);
+    });
+
+    test('a coding agent refused at a redirect learns the origin it landed on, not the address', async () => {
+        fake.redirects.set('https://login.example/', 'https://intranet.example/home?token=abc');
+        const tab = addTab({ url: 'https://shop.example/' });
+        const bridge: ToolContext = { source: 'bridge', confirm: async (request) => { throw new ToolError(`${request.summary}: needs approval.`); } };
+
+        const result = await registry.call('navigate', { url: 'https://login.example/', tabId: tab.id }, bridge);
+
+        expect(textOf(result)).toBe('https://login.example/ redirected to https://intranet.example. Allow Switchyard to read and act on https://intranet.example?: needs approval.');
+        expect(fake.tabs.get(tab.id)!.url).toBe('https://shop.example/');
+    });
+});
+
+describe('moving through history', () => {
+    beforeEach(() => {
+        fake.local.settings = { askBeforeActing: true };
+        fake.session.approvedOrigins = ['https://shop.example'];
+    });
+
+    test('going back to a site that is not approved asks and moves forward again when declined', async () => {
+        const tab = addTab({ url: 'https://shop.example/cart' });
+        fake.history.set(tab.id, { back: ['https://bank.example/account'], forward: [] });
+        answers = [false];
+
+        const result = await registry.call('navigate', { url: 'back', tabId: tab.id }, context);
+
+        expect(result.isError).toBe(true);
+        expect(asked).toEqual([{ tool: 'navigate', origin: 'https://bank.example', summary: 'Went back to https://bank.example. Allow Switchyard to read and act on https://bank.example?' }]);
+        expect(fake.tabs.get(tab.id)!.url).toBe('https://shop.example/cart');
+    });
+
+    test('going forward to a site that is not approved asks and moves back again when declined', async () => {
+        const tab = addTab({ url: 'https://shop.example/cart' });
+        fake.history.set(tab.id, { back: [], forward: ['https://bank.example/account'] });
+        answers = [false];
+
+        const result = await registry.call('navigate', { url: 'forward', tabId: tab.id }, context);
+
+        expect(result.isError).toBe(true);
+        expect(asked.map(request => request.summary)).toEqual(['Went forward to https://bank.example. Allow Switchyard to read and act on https://bank.example?']);
+        expect(fake.tabs.get(tab.id)!.url).toBe('https://shop.example/cart');
+    });
+
+    test('going back to a site the user then allows stays there', async () => {
+        const tab = addTab({ url: 'https://shop.example/cart' });
+        fake.history.set(tab.id, { back: ['https://bank.example/account'], forward: [] });
+
+        const result = body(await registry.call('navigate', { url: 'back', tabId: tab.id }, context));
+
+        expect(result).toEqual({ tabId: tab.id, title: 'bank.example', url: 'https://bank.example/account' });
+        expect(asked.map(request => request.origin)).toEqual(['https://bank.example']);
+    });
+
+    test('going back within a site or to an approved site asks nothing', async () => {
+        const tab = addTab({ url: 'https://bank.example/b' });
+        fake.history.set(tab.id, { back: ['https://shop.example/a', 'https://bank.example/a'], forward: [] });
+
+        body(await registry.call('navigate', { url: 'back', tabId: tab.id }, context));
+        body(await registry.call('navigate', { url: 'back', tabId: tab.id }, context));
+
+        expect(asked).toEqual([]);
+        expect(fake.tabs.get(tab.id)!.url).toBe('https://shop.example/a');
+    });
+});
+
+test('a page that did not load in time is reported without asking about the page the tab is still on', async () => {
+    fake.local.settings = { askBeforeActing: true };
+    fake.session.approvedOrigins = ['https://news.example'];
+    const tab = addTab({ url: 'https://bank.example/account' });
+    fake.history.set(tab.id, { back: ['https://shop.example/'], forward: [] });
+    fake.stalled.add('https://news.example/slow');
+
+    const result = await registry.call('navigate', { url: 'https://news.example/slow', tabId: tab.id }, context);
+
+    expect(textOf(result)).toBe('https://news.example/slow did not load in time. The tab is still on its previous page.');
+    expect(asked).toEqual([]);
+    expect(fake.tabs.get(tab.id)!.url).toBe('https://bank.example/account');
 });

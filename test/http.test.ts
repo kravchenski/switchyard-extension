@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { isPrivateAddress, readText } from '../src/tools/http.ts';
+import { isIpAddress, isPrivateAddress, isPrivateIp, readText } from '../src/tools/http.ts';
 
 describe('private addresses', () => {
     const privateHosts = [
@@ -23,6 +23,24 @@ describe('private addresses', () => {
 
     test.each(publicHosts)('%s is public', (host) => {
         expect(isPrivateAddress(`http://${host}/`)).toBe(false);
+    });
+});
+
+describe('resolved addresses', () => {
+    const privateIps = ['10.0.0.1', '127.0.0.1', '169.254.169.254', '172.16.0.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fd12:3456::1', 'fe80::1', '::ffff:10.0.0.1', '::ffff:a00:1', '::ffff:7f00:1', '[::1]'];
+    const publicIps = ['93.184.215.14', '8.8.8.8', '172.32.0.1', '2606:4700:4700::1111', '2001:db8::1', '::ffff:8.8.8.8', '::ffff:808:808'];
+
+    test.each(privateIps)('%s is private', (address) => {
+        expect(isPrivateIp(address)).toBe(true);
+    });
+
+    test.each(publicIps)('%s is public', (address) => {
+        expect(isPrivateIp(address)).toBe(false);
+    });
+
+    test('tells addresses from names', () => {
+        expect(['93.184.215.14', '::1', '2606:4700::1111', '[::1]', '::ffff:10.0.0.1'].map(isIpAddress)).toEqual([true, true, true, true, true]);
+        expect(['example.com', 'edge.example.net.', '1.2.3', '1.2.3.4.5', 'cafe', 'g::1', '1:2:3:4:5:6:7:8:9', ''].map(isIpAddress)).toEqual(Array(8).fill(false));
     });
 });
 

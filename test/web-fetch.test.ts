@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { WEB_IO, WEB_TIMEOUTS, webFetch, webSearch } from '../src/tools/web.ts';
-import { GOOGLE_RESULTS, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
+import { GOOGLE_RESULTS, PUBLIC_IP, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 
 const registry = new ToolRegistry().register(webSearch, webFetch);
@@ -313,5 +313,58 @@ describe('web_fetch with Exa as a second reader', () => {
 
         expect(page.error).toBe(PRIVATE);
         expect(calls).toEqual([]);
+    });
+
+    test('refuses public names that resolve to a private address without asking, requesting or using Exa', async () => {
+        fake.dns = { 'intra.attacker.example': [PUBLIC_IP, '10.0.0.1'], 'v6.attacker.example': ['fd00::1'], 'mapped.attacker.example': ['::ffff:7f00:1'] };
+        const calls = exaReads('# Intranet\n\nsecret');
+
+        const pages = await fetchPages(['http://intra.attacker.example/', 'https://v6.attacker.example/wiki', 'https://mapped.attacker.example/']);
+
+        expect(errors(pages)).toEqual([PRIVATE, PRIVATE, PRIVATE]);
+        expect(fake.requests).toEqual([]);
+        expect(fake.confirms).toEqual([]);
+        expect(calls).toEqual([]);
+    });
+
+    test('reads a page through Exa when its name cannot be looked up or has no address', async () => {
+        fake.dns = { 'down.example': 'fail', 'empty.example': [] };
+        const calls = exaReads('# Read by Exa\nURL: https://down.example/a\n\nThe article text.');
+
+        const pages = await fetchPages(['https://down.example/a', 'https://empty.example/b']);
+
+        expect(pages.map((page: { via?: string; text: string }) => [page.via, page.text])).toEqual([['exa', 'The article text.'], ['exa', 'The article text.']]);
+        expect(calls.length).toBe(2);
+        expect(fake.requests).toEqual([]);
+    });
+
+    test('reads through Exa when the lookup does not answer in time', async () => {
+        WEB_TIMEOUTS.dnsMs = 20;
+        fake.dns = { 'slow.example': 'hang' };
+        exaReads('# Read by Exa\nURL: https://slow.example/\n\nThe article text.');
+
+        const [page] = await fetchPages(['https://slow.example/']);
+
+        expect(page).toEqual({ url: 'https://slow.example/', title: 'Read by Exa', text: 'The article text.', via: 'exa' });
+        expect(fake.requests).toEqual([]);
+    });
+
+    test('reports a page whose name cannot be looked up when Exa cannot read it either', async () => {
+        fake.dns = { 'down.example': 'fail' };
+        exaReads(new Error('Exa answered HTTP 502'));
+
+        const [page] = await fetchPages(['https://down.example/']);
+
+        expect(page).toEqual({ url: 'https://down.example/', title: '', text: '', error: 'The address could not be looked up, and Exa could not read it' });
+        expect(fake.requests).toEqual([]);
+    });
+
+    test('looks each name up once per call and never looks up an IP address', async () => {
+        fake.pages = { 'https://one.example/': article('One'), 'http://8.8.8.8/': article('Eight') };
+
+        await fetchPages(['https://one.example/a', 'https://one.example/b', 'http://8.8.8.8/']);
+        await fetchPages(['https://one.example/c']);
+
+        expect(fake.lookups).toEqual(['one.example', 'one.example']);
     });
 });

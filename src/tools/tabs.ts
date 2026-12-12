@@ -2,12 +2,18 @@ import { markActive } from '../background/presence.ts';
 import { leaveAndLoad } from '../background/navigation.ts';
 import { createdTabIds, forgetTabs, openSessionTab, originOf, resolveTab, sessionTab, sessionTabs, waitForLoad, workTab, type WorkTab } from '../background/session.ts';
 import { json, ToolError, type Tool, type ToolContext } from './registry.ts';
-import { ensureOriginAllowed, ensureUrlAllowed, webOrigin } from '../background/permissions.ts';
+import { ensureOriginAllowed, ensureUrlAllowed, tabLabel, tabView, webOrigin } from '../background/permissions.ts';
 
 const tabId = { type: 'integer', description: 'Tab id from tabs_context.' } as const;
 
-function describeTab(tab: chrome.tabs.Tab) {
-    return { tabId: tab.id, title: tab.title, url: tab.url, active: tab.active };
+async function describeTab(tab: chrome.tabs.Tab) {
+    return { tabId: tab.id, ...await tabView(tab), active: tab.active };
+}
+
+export async function tabLine(tab: chrome.tabs.Tab | undefined) {
+    if (!tab) return 'none';
+    const view = await tabView(tab);
+    return 'note' in view ? `${tab.id} ${view.origin ?? ''} (${view.note})` : `${tab.id} "${view.title ?? ''}" ${view.url ?? ''}`;
 }
 
 export function navigationUrl(url: string) {
@@ -24,12 +30,39 @@ async function allowOpening(url: string, tool: string, context: ToolContext) {
     await ensureUrlAllowed(url, tool, `Open ${shortUrl(url)}`, context);
 }
 
-async function allowLanding(requested: string, tabId: number, tool: string, context: ToolContext, leave: () => Promise<unknown>) {
+type Direction = 'back' | 'forward';
+
+interface Landing {
+    tool: string;
+    expected: string | undefined;
+    stalled?: { before: string | undefined; message: string };
+    question: (origin: string) => string;
+}
+
+function urlLanding(tool: string, requested: string, before: string | undefined): Landing {
+    return {
+        tool,
+        expected: originOf(requested),
+        stalled: { before, message: `${shortUrl(requested)} did not load in time. The tab is still on its previous page.` },
+        question: origin => `${shortUrl(requested)} redirected to ${origin}. Allow Switchyard to read and act on ${origin}?`,
+    };
+}
+
+function historyLanding(direction: Direction, before: string | undefined): Landing {
+    return {
+        tool: 'navigate',
+        expected: originOf(before),
+        question: origin => `Went ${direction} to ${origin}. Allow Switchyard to read and act on ${origin}?`,
+    };
+}
+
+async function allowLanding(tabId: number, landing: Landing, context: ToolContext, leave: () => Promise<unknown>) {
     const landed = await chrome.tabs.get(tabId);
-    if (originOf(landed.url) === originOf(requested)) return;
+    if (originOf(landed.url) === landing.expected) return;
+    if (landing.stalled && landed.url === landing.stalled.before) throw new ToolError(landing.stalled.message);
     try {
         const origin = webOrigin(landed.url);
-        await ensureOriginAllowed(origin, tool, `${shortUrl(requested)} redirected to ${shortUrl(landed.url ?? origin)}. Allow Switchyard to read and act on ${origin}?`, context);
+        await ensureOriginAllowed(origin, landing.tool, landing.question(origin), context);
     } catch (error) {
         await leave();
         throw error;
@@ -41,8 +74,12 @@ async function closeTab(tabId: number) {
     await forgetTabs([tabId]);
 }
 
-async function goBack(tabId: number) {
-    await chrome.tabs.goBack(tabId).catch(() => undefined);
+function goThroughHistory(tabId: number, direction: Direction) {
+    return direction === 'back' ? chrome.tabs.goBack(tabId) : chrome.tabs.goForward(tabId);
+}
+
+async function move(tabId: number, direction: Direction) {
+    await goThroughHistory(tabId, direction).catch(() => undefined);
     await waitForLoad(tabId);
 }
 
@@ -50,12 +87,12 @@ async function sessionContext() {
     const tabs = await sessionTabs();
     const current = await sessionTab();
     if (!tabs.length) return { tabs: [], note: 'No session tabs yet. Open one with tabs_create, or navigate without a tabId.' };
-    return { currentTabId: current?.id, tabs: tabs.map(describeTab) };
+    return { currentTabId: current?.id, tabs: await Promise.all(tabs.map(describeTab)) };
 }
 
 export const tabsContext: Tool = {
     name: 'tabs_context',
-    description: 'List the tabs in this session\'s Switchyard tab group (tabId, title, url, active) and which one is current. Call it before any other browser tool in a conversation: tab ids from earlier conversations may be gone. With createIfEmpty, a missing group is created with one blank tab.',
+    description: 'List the tabs in this session\'s Switchyard tab group (tabId, title, url, active) and which one is current. A tab on a site the user has not approved yet shows only its id and origin until reading it is allowed. Call it before any other browser tool in a conversation: tab ids from earlier conversations may be gone. With createIfEmpty, a missing group is created with one blank tab.',
     inputSchema: {
         type: 'object',
         properties: { createIfEmpty: { type: 'boolean', description: 'Create the session group with one blank tab when there is none.' } },
@@ -77,8 +114,8 @@ export const tabsCreate: Tool = {
         const url = typeof args.url === 'string' ? navigationUrl(args.url) : undefined;
         if (url) await allowOpening(url, 'tabs_create', context);
         const tab = await openSessionTab(url, context);
-        if (url) await allowLanding(url, tab.id, 'tabs_create', context, () => closeTab(tab.id));
-        return json(describeTab(tab));
+        if (url) await allowLanding(tab.id, urlLanding('tabs_create', url, undefined), context, () => closeTab(tab.id));
+        return json(await describeTab(await chrome.tabs.get(tab.id)));
     },
 };
 
@@ -99,7 +136,7 @@ export const tabsClose: Tool = {
         const created = await createdTabIds();
         const foreign = tabs.filter(tab => !created.includes(tab.id));
         if (foreign.length) {
-            const titles = foreign.map(tab => `"${tab.title ?? tab.url}"`).join(', ');
+            const titles = (await Promise.all(foreign.map(tabLabel))).join(', ');
             if (!await context.confirm({ tool: 'tabs_close', summary: `Close ${titles}` })) throw new ToolError('The user declined closing these tabs');
         }
         await chrome.tabs.remove(tabIds);
@@ -110,7 +147,7 @@ export const tabsClose: Tool = {
 
 export const navigate: Tool = {
     name: 'navigate',
-    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result. If the page redirects to another site, the user is asked about that site and the tab goes back when they decline.',
+    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result. If the page redirects to another site, or back / forward lands on another site, the user is asked about that site and the tab moves back the way it came when they decline. A page that does not load in time is reported as an error.',
     inputSchema: {
         type: 'object',
         properties: {
@@ -123,20 +160,22 @@ export const navigate: Tool = {
     async run(args, context) {
         const target = (args.url as string).trim();
         const explicit = args.tabId as number | undefined;
-        const history = target === 'back' || target === 'forward';
-        if (history && explicit === undefined) throw new ToolError(`navigate "${target}" needs a tabId`);
-        const url = history ? undefined : navigationUrl(target);
+        const direction = target === 'back' || target === 'forward' ? target : undefined;
+        if (direction && explicit === undefined) throw new ToolError(`navigate "${target}" needs a tabId`);
+        const url = direction ? undefined : navigationUrl(target);
         if (url) await allowOpening(url, 'navigate', context);
         const existing = explicit !== undefined ? explicit : (await sessionTab())?.id;
         const tab = existing === undefined ? await openSessionTab(url, context) : await workTab(existing, context);
+        const before = existing === undefined ? undefined : tab.url;
         if (existing !== undefined) {
-            const start = url ? () => chrome.tabs.update(tab.id, { url }) : target === 'back' ? () => chrome.tabs.goBack(tab.id) : () => chrome.tabs.goForward(tab.id);
+            const start = direction ? () => goThroughHistory(tab.id, direction) : () => chrome.tabs.update(tab.id, { url });
             await leaveAndLoad(tab, start, args.force === true, context);
         }
-        if (url) await allowLanding(url, tab.id, 'navigate', context, () => existing === undefined ? closeTab(tab.id) : goBack(tab.id));
+        if (url) await allowLanding(tab.id, urlLanding('navigate', url, before), context, () => existing === undefined ? closeTab(tab.id) : move(tab.id, 'back'));
+        if (direction) await allowLanding(tab.id, historyLanding(direction, before), context, () => move(tab.id, direction === 'back' ? 'forward' : 'back'));
         const loaded = await chrome.tabs.get(tab.id);
         await markActive(loaded as WorkTab, context.source);
-        const result = { tabId: loaded.id, url: loaded.url, title: loaded.title };
+        const result = { tabId: loaded.id, ...await tabView(loaded) };
         return json(explicit === undefined ? { ...result, session: await sessionContext() } : result);
     },
 };
