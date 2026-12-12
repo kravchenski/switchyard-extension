@@ -1,12 +1,13 @@
 import { askUser } from '../tools/ask.ts';
+import { browserBatch } from '../tools/batch.ts';
 import { useSkill } from '../tools/skills.ts';
 import { createFile, uploadFile } from '../tools/files.ts';
-import { GROUP_TOOLS } from '../tools/groups.ts';
-import { INPUT_TOOLS } from '../tools/input.ts';
+import { computer } from '../tools/computer.ts';
+import { formInput } from '../tools/form.ts';
 import { PAGE_TOOLS } from '../tools/page.ts';
 import { ToolError, ToolRegistry, type AskRequest, type ConfirmRequest, type ToolContext } from '../tools/registry.ts';
-import { SCREENSHOT_TOOLS } from '../tools/screenshot.ts';
 import { TAB_TOOLS } from '../tools/tabs.ts';
+import { webFetch, webSearch } from '../tools/web.ts';
 import { PANEL_PORT, type BridgeStatus, type PanelToBackground } from '../shared/messages.ts';
 import { DEFAULT_SETTINGS, loadSettings, type Settings } from '../shared/settings.ts';
 import { Agent, toolEndEvent, type AgentEvent } from './agent.ts';
@@ -16,9 +17,11 @@ import { chatStream, listModels } from './gateway.ts';
 import { addPanel, confirmInPanel, hasPanel, postToPanels, resolveConfirm } from './panel.ts';
 import { bridgeDecision } from './permissions.ts';
 import { setPanelRunning, watchTabs } from './presence.ts';
-import { adoptActiveTab, resolveTab, sessionGroupId } from './session.ts';
+import { sessionTab } from './session.ts';
 
-export const tools = new ToolRegistry().register(...TAB_TOOLS, ...GROUP_TOOLS, ...PAGE_TOOLS, ...INPUT_TOOLS, createFile, uploadFile, ...SCREENSHOT_TOOLS, askUser, useSkill);
+export const tools = new ToolRegistry().register(...TAB_TOOLS, computer, ...PAGE_TOOLS, formInput, uploadFile, createFile, askUser, useSkill, webSearch, webFetch);
+tools.register(browserBatch(tools));
+
 
 const pendingAnswers = new Map<string, (text: string) => void>();
 
@@ -95,12 +98,15 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === 'bridge') settingsReady.then(() => bridge.ensure());
 });
 
+function tabLine(tab: chrome.tabs.Tab | undefined) {
+    return tab ? `${tab.id} "${tab.title ?? ''}" ${tab.url ?? ''}` : 'none';
+}
+
 async function describeEnvironment() {
-    const tab = await resolveTab().catch(() => undefined);
-    const groupId = await sessionGroupId();
+    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     return [
-        `Current tab: ${tab ? `${tab.id} "${tab.title ?? ''}" ${tab.url ?? ''}` : 'none'}`,
-        `Switchyard tab group: ${groupId ?? 'not created yet'}`,
+        `Current session tab: ${tabLine(await sessionTab())}`,
+        `User's active tab: ${tabLine(active)}`,
         `Attached files: ${attachmentNames().join(', ') || 'none'}`,
         `Date: ${new Date().toString()}`,
     ].join('\n');
@@ -156,7 +162,6 @@ chrome.runtime.onConnect.addListener((port) => {
                 break;
             case 'chat':
                 if (agent.running) break;
-                if (!transcript.length) await adoptActiveTab().catch(console.error);
                 addAttachments(message.attachments ?? []);
                 await agent.send(message.text, message.attachments);
                 break;

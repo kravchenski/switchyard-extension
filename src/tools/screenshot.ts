@@ -1,10 +1,12 @@
 import { cdp } from '../background/debugger.ts';
 import { withoutOverlay } from '../background/presence.ts';
-import { workTab } from '../background/session.ts';
-import { json, type Tool } from './registry.ts';
+import type { WorkTab } from '../background/session.ts';
+import type { Point } from './input.ts';
+import { viewportSize } from './input.ts';
+import { json, ToolError, type ToolResult } from './registry.ts';
 
 const MAX_EDGE = 1568;
-const WAIT_LIMIT_MS = 30_000;
+const SCALES_KEY = 'screenshotScales';
 
 function toBase64(buffer: ArrayBuffer) {
     const bytes = new Uint8Array(buffer);
@@ -15,52 +17,62 @@ function toBase64(buffer: ArrayBuffer) {
     return btoa(binary);
 }
 
-/** Resizes a device-pixel capture so one image pixel is one CSS pixel (or less, for very large viewports). */
-async function resize(data: string, cssWidth: number, cssHeight: number) {
-    const scale = Math.min(1, MAX_EDGE / Math.max(cssWidth, cssHeight));
-    const width = Math.round(cssWidth * scale);
-    const height = Math.round(cssHeight * scale);
-    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
-    const canvas = new OffscreenCanvas(width, height);
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
-    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.75 });
-    return { data: toBase64(await blob.arrayBuffer()), width, height, scale };
+async function scales() {
+    const stored = await chrome.storage.session.get(SCALES_KEY);
+    return (stored[SCALES_KEY] as Record<string, number> | undefined) ?? {};
 }
 
-export const screenshot: Tool = {
-    name: 'screenshot',
-    description: 'Capture the visible part of a tab as an image. Image pixels map to viewport CSS pixels for click x/y (divide by "scale" when it is below 1). Brings the tab to the front of its window.',
-    inputSchema: { type: 'object', properties: { tabId: { type: 'integer' } } },
-    async run(args, context) {
-        const tab = await workTab(args.tabId as number | undefined, context);
-        if (!tab.active) await chrome.tabs.update(tab.id, { active: true });
-        const metrics = await cdp<{ cssLayoutViewport: { clientWidth: number; clientHeight: number } }>(tab.id, 'Page.getLayoutMetrics');
-        const capture = await withoutOverlay(tab, () => cdp<{ data: string }>(tab.id, 'Page.captureScreenshot', { format: 'png' }));
-        const image = await resize(capture.data, metrics.cssLayoutViewport.clientWidth, metrics.cssLayoutViewport.clientHeight);
-        const info = json({ tabId: tab.id, url: tab.url, width: image.width, height: image.height, scale: Number(image.scale.toFixed(4)) });
-        return { content: [...info.content, { type: 'image', data: image.data, mimeType: 'image/jpeg' }] };
-    },
-};
+export async function toViewport(tabId: number, [x, y]: [number, number]): Promise<Point> {
+    const scale = (await scales())[tabId] ?? 1;
+    return { x: Math.round(x / scale), y: Math.round(y / scale) };
+}
 
-export const wait: Tool = {
-    name: 'wait',
-    description: 'Wait for a number of milliseconds, e.g. for a page to update.',
-    inputSchema: {
-        type: 'object',
-        properties: { ms: { type: 'integer', minimum: 0, maximum: WAIT_LIMIT_MS } },
-        required: ['ms'],
-    },
-    async run(args, context) {
-        await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, args.ms as number);
-            context.signal?.addEventListener('abort', () => {
-                clearTimeout(timer);
-                resolve();
-            }, { once: true });
-        });
-        return json({ waitedMs: args.ms });
-    },
-};
+async function capture(tab: WorkTab) {
+    if (!tab.active) await chrome.tabs.update(tab.id, { active: true });
+    const viewport = await viewportSize(tab);
+    const shot = await withoutOverlay(tab, () => cdp<{ data: string }>(tab.id, 'Page.captureScreenshot', { format: 'png' }));
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot.data}`)).blob());
+    return { viewport, bitmap };
+}
 
-export const SCREENSHOT_TOOLS = [screenshot, wait];
+function fit(width: number, height: number) {
+    const scale = Math.min(1, MAX_EDGE / Math.max(width, height));
+    return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+async function encode(bitmap: ImageBitmap, source: [number, number, number, number], size: { width: number; height: number }) {
+    const canvas = new OffscreenCanvas(size.width, size.height);
+    canvas.getContext('2d')!.drawImage(bitmap, ...source, 0, 0, size.width, size.height);
+    bitmap.close();
+    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.75 });
+    return { data: toBase64(await blob.arrayBuffer()), ...size };
+}
+
+function withImage(info: Record<string, unknown>, data: string): ToolResult {
+    return { content: [...json(info).content, { type: 'image', data, mimeType: 'image/jpeg' }] };
+}
+
+export async function screenshot(tab: WorkTab) {
+    const { viewport, bitmap } = await capture(tab);
+    const image = await encode(bitmap, [0, 0, bitmap.width, bitmap.height], fit(viewport.width, viewport.height));
+    const scale = image.width / viewport.width;
+    await chrome.storage.session.set({ [SCALES_KEY]: { ...await scales(), [tab.id]: scale } });
+    return withImage({
+        tabId: tab.id,
+        url: tab.url,
+        viewport,
+        image: { width: image.width, height: image.height },
+        note: scale === 1 ? 'Image pixels are viewport CSS pixels.' : 'Give computer coordinates in this image\'s pixels; they are scaled to the viewport for you.',
+    }, image.data);
+}
+
+export async function zoom(tab: WorkTab, region: [number, number, number, number]) {
+    const start = await toViewport(tab.id, [region[0], region[1]]);
+    const end = await toViewport(tab.id, [region[2], region[3]]);
+    if (end.x <= start.x || end.y <= start.y) throw new ToolError('region must be [x0, y0, x1, y1] with x1 > x0 and y1 > y0');
+    const { viewport, bitmap } = await capture(tab);
+    const ratio = bitmap.width / viewport.width;
+    const source: [number, number, number, number] = [start.x * ratio, start.y * ratio, (end.x - start.x) * ratio, (end.y - start.y) * ratio];
+    const image = await encode(bitmap, source, fit(source[2], source[3]));
+    return withImage({ tabId: tab.id, region: [start.x, start.y, end.x, end.y], image: { width: image.width, height: image.height } }, image.data);
+}

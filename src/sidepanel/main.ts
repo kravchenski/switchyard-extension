@@ -158,13 +158,13 @@ function render(event: AgentEvent) {
         case 'tool-start': {
             const details = document.createElement('details');
             details.className = 'step running';
-            details.dataset.name = event.name;
+            const [verb, ...detail] = stepLabel(event.name, event.args).split('  ');
+            details.dataset.name = verb!;
             const summary = document.createElement('summary');
             const mark = document.createElement('span');
             mark.className = 'step-mark';
             const label = document.createElement('span');
             label.className = 'step-text';
-            const [verb, ...detail] = stepLabel(event.name, event.args).split('  ');
             const verbText = document.createElement('span');
             verbText.className = 'step-verb';
             verbText.textContent = verb!;

@@ -8,6 +8,8 @@ export interface Settings {
     bridgeEnabled: boolean;
     /** Let agents act on new sites without asking when the side panel is closed. */
     bridgeAutoApprove: boolean;
+    /** Optional Exa key for more web searches than Exa's free limit. */
+    exaApiKey: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -17,6 +19,7 @@ export const DEFAULT_SETTINGS: Settings = {
     askBeforeActing: true,
     bridgeEnabled: true,
     bridgeAutoApprove: false,
+    exaApiKey: '',
 };
 
 export async function loadSettings(): Promise<Settings> {

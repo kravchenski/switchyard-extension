@@ -4,6 +4,7 @@ import { loadSettings, saveSettings } from '../shared/settings.ts';
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const gatewayUrl = document.querySelector<HTMLInputElement>('#gateway-url')!;
 const apiKey = document.querySelector<HTMLInputElement>('#api-key')!;
+const exaKey = document.querySelector<HTMLInputElement>('#exa-key')!;
 const askBeforeActing = document.querySelector<HTMLInputElement>('#ask-before-acting')!;
 const bridgeEnabled = document.querySelector<HTMLInputElement>('#bridge-enabled')!;
 const bridgeAutoApprove = document.querySelector<HTMLInputElement>('#bridge-auto-approve')!;
@@ -21,6 +22,7 @@ async function save() {
     await saveSettings({
         gatewayUrl: gatewayUrl.value.trim().replace(/\/+$/, ''),
         apiKey: apiKey.value.trim(),
+        exaApiKey: exaKey.value.trim(),
         askBeforeActing: askBeforeActing.checked,
         bridgeEnabled: bridgeEnabled.checked,
         bridgeAutoApprove: bridgeAutoApprove.checked,
@@ -53,6 +55,7 @@ document.querySelector('#test')!.addEventListener('click', async () => {
 loadSettings().then((settings) => {
     gatewayUrl.value = settings.gatewayUrl;
     apiKey.value = settings.apiKey;
+    exaKey.value = settings.exaApiKey;
     askBeforeActing.checked = settings.askBeforeActing;
     bridgeEnabled.checked = settings.bridgeEnabled;
     bridgeAutoApprove.checked = settings.bridgeAutoApprove;

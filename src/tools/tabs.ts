@@ -1,21 +1,13 @@
 import { markActive } from '../background/presence.ts';
-import { addToSessionGroup, originOf, resolveTab, sessionGroupId, setCurrentTab, waitForLoad, workTab } from '../background/session.ts';
+import { leaveAndLoad } from '../background/navigation.ts';
+import { createdTabIds, forgetTabs, openSessionTab, resolveTab, sessionTab, sessionTabs, workTab, type WorkTab } from '../background/session.ts';
 import { json, ToolError, type Tool, type ToolContext } from './registry.ts';
 import { ensureUrlAllowed } from '../background/permissions.ts';
-import { observedResult, observationProperties } from './observation.ts';
 
-const tabId = { type: 'integer', description: 'Tab id from tabs_list. Defaults to the tab the agent is working in.' } as const;
+const tabId = { type: 'integer', description: 'Tab id from tabs_context.' } as const;
 
-export function describeTab(tab: chrome.tabs.Tab) {
-    return {
-        tabId: tab.id,
-        windowId: tab.windowId,
-        title: tab.title,
-        url: tab.url,
-        active: tab.active,
-        groupId: tab.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE ? undefined : tab.groupId,
-        pinned: tab.pinned || undefined,
-    };
+function describeTab(tab: chrome.tabs.Tab) {
+    return { tabId: tab.id, title: tab.title, url: tab.url, active: tab.active };
 }
 
 export function navigationUrl(url: string) {
@@ -29,123 +21,96 @@ async function allowOpening(url: string, tool: string, context: ToolContext) {
     await ensureUrlAllowed(url, tool, `Open ${shown}`, context);
 }
 
-export const tabsList: Tool = {
-    name: 'tabs_list',
-    description: 'List browser tabs with their ids, titles, urls and group ids. Scope "session" lists only tabs in the Switchyard group.',
+async function sessionContext() {
+    const tabs = await sessionTabs();
+    const current = await sessionTab();
+    if (!tabs.length) return { tabs: [], note: 'No session tabs yet. Open one with tabs_create, or navigate without a tabId.' };
+    return { currentTabId: current?.id, tabs: tabs.map(describeTab) };
+}
+
+export const tabsContext: Tool = {
+    name: 'tabs_context',
+    description: 'List the tabs in this session\'s Switchyard tab group (tabId, title, url, active) and which one is current. Call it before any other browser tool in a conversation: tab ids from earlier conversations may be gone. With createIfEmpty, a missing group is created with one blank tab.',
     inputSchema: {
         type: 'object',
-        properties: {
-            scope: { type: 'string', enum: ['all', 'window', 'session'], description: 'Which tabs to list (default all).' },
-        },
+        properties: { createIfEmpty: { type: 'boolean', description: 'Create the session group with one blank tab when there is none.' } },
     },
-    async run(args) {
-        const scope = (args.scope as string | undefined) ?? 'all';
-        let tabs: chrome.tabs.Tab[];
-        if (scope === 'window') {
-            tabs = await chrome.tabs.query({ lastFocusedWindow: true });
-        } else if (scope === 'session') {
-            const groupId = await sessionGroupId();
-            tabs = groupId === undefined ? [] : await chrome.tabs.query({ groupId });
-        } else {
-            tabs = await chrome.tabs.query({});
-        }
-        const current = await resolveTab().catch(() => undefined);
-        return json({ currentTabId: current?.id, sessionGroupId: await sessionGroupId(), tabs: tabs.map(describeTab) });
+    async run(args, context) {
+        if (args.createIfEmpty && !await sessionTab()) await openSessionTab(undefined, context);
+        return json(await sessionContext());
     },
 };
 
-export const tabCreate: Tool = {
-    name: 'tab_create',
-    description: 'Open a new tab, add it to the Switchyard tab group and make it the current tab. Returns page text and element refs by default; use these directly instead of calling read_page or get_page_text next. Set readMode=none if you only need to open the tab.',
+export const tabsCreate: Tool = {
+    name: 'tabs_create',
+    description: 'Open a new tab in the session group and make it current. Tabs you open are yours to close with tabs_close when the task is done.',
     inputSchema: {
         type: 'object',
-        properties: {
-            url: { type: 'string', description: 'Address to open. Defaults to a blank tab.' },
-            active: { type: 'boolean', description: 'Focus the new tab (default true).' },
-            group: { type: 'boolean', description: 'Add it to the Switchyard group (default true).' },
-            ...observationProperties,
-        },
+        properties: { url: { type: 'string', description: 'Address to open; https is assumed when the protocol is missing. Defaults to a blank tab.' } },
     },
     async run(args, context) {
         const url = typeof args.url === 'string' ? navigationUrl(args.url) : undefined;
-        if (url) await allowOpening(url, 'tab_create', context);
-        const tab = await chrome.tabs.create({ url, active: args.active !== false });
-        if (tab.id === undefined) throw new ToolError('Tab was not created');
-        if (args.group !== false) await addToSessionGroup([tab.id]);
-        await setCurrentTab(tab.id);
-        if (url) await waitForLoad(tab.id);
-        const created = await chrome.tabs.get(tab.id);
-        await markActive(created as chrome.tabs.Tab & { id: number }, context.source);
-        return observedResult(created as chrome.tabs.Tab & { id: number }, describeTab(created), args);
+        if (url) await allowOpening(url, 'tabs_create', context);
+        return json(describeTab(await openSessionTab(url, context)));
     },
 };
 
-export const tabClose: Tool = {
-    name: 'tab_close',
-    description: 'Close one or more tabs.',
+export const tabsClose: Tool = {
+    name: 'tabs_close',
+    description: 'Close tabs by id. Tabs you opened close at once; closing any other tab asks the user first.',
     inputSchema: {
         type: 'object',
-        properties: { tabIds: { type: 'array', items: { type: 'integer' }, description: 'Tabs to close.' } },
-        required: ['tabIds'],
+        properties: {
+            tabIds: { type: 'array', items: { type: 'integer' }, description: 'Tabs to close.' },
+            tabId: { type: 'integer', description: 'A single tab to close.' },
+        },
     },
     async run(args, context) {
-        const tabIds = args.tabIds as number[];
-        const groupId = await sessionGroupId();
+        const tabIds = [...(args.tabIds as number[] | undefined) ?? [], ...typeof args.tabId === 'number' ? [args.tabId] : []];
+        if (!tabIds.length) throw new ToolError('Pass tabIds or tabId');
         const tabs = await Promise.all(tabIds.map(id => resolveTab(id)));
-        const outside = tabs.filter(tab => groupId === undefined || tab.groupId !== groupId);
-        if (outside.length) {
-            const titles = outside.map(tab => `"${tab.title ?? tab.url}"`).join(', ');
-            if (!await context.confirm({ tool: 'tab_close', summary: `Close ${titles}` })) throw new ToolError('The user declined closing these tabs');
+        const created = await createdTabIds();
+        const foreign = tabs.filter(tab => !created.includes(tab.id));
+        if (foreign.length) {
+            const titles = foreign.map(tab => `"${tab.title ?? tab.url}"`).join(', ');
+            if (!await context.confirm({ tool: 'tabs_close', summary: `Close ${titles}` })) throw new ToolError('The user declined closing these tabs');
         }
         await chrome.tabs.remove(tabIds);
-        return json({ closed: tabIds });
-    },
-};
-
-export const tabActivate: Tool = {
-    name: 'tab_activate',
-    description: 'Switch to a tab, focus its window and make it the current tab for later actions.',
-    inputSchema: { type: 'object', properties: { tabId }, required: ['tabId'] },
-    async run(args) {
-        const tab = await resolveTab(args.tabId as number);
-        await chrome.tabs.update(tab.id, { active: true });
-        await chrome.windows.update(tab.windowId, { focused: true });
-        await setCurrentTab(tab.id);
-        return json(describeTab(await chrome.tabs.get(tab.id)));
+        await forgetTabs(tabIds);
+        return json({ closed: tabIds, ...await sessionContext() });
     },
 };
 
 export const navigate: Tool = {
     name: 'navigate',
-    description: 'Load a url in a tab, or go back, forward or reload. Waits for loading and returns page text and fresh refs by default; reuse them without another read_page/get_page_text. Set readMode=none to skip reading.',
+    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result.',
     inputSchema: {
         type: 'object',
         properties: {
+            url: { type: 'string', description: 'Address to open (https is assumed when the protocol is missing), or "back" / "forward".' },
             tabId,
-            url: { type: 'string', description: 'Address to open.' },
-            action: { type: 'string', enum: ['back', 'forward', 'reload'], description: 'History action instead of a url.' },
-            ...observationProperties,
+            force: { type: 'boolean', description: 'Leave the page even if it asks to confirm leaving (unsaved changes). Only after the user agreed.' },
         },
+        required: ['url'],
     },
     async run(args, context) {
-        const tab = await workTab(args.tabId as number | undefined, context);
-        if (typeof args.url === 'string') {
-            const url = navigationUrl(args.url);
-            await allowOpening(url, 'navigate', context);
-            await chrome.tabs.update(tab.id, { url });
-        } else if (args.action === 'back') {
-            await chrome.tabs.goBack(tab.id);
-        } else if (args.action === 'forward') {
-            await chrome.tabs.goForward(tab.id);
-        } else if (args.action === 'reload') {
-            await chrome.tabs.reload(tab.id);
-        } else {
-            throw new ToolError('Pass url or action');
+        const target = (args.url as string).trim();
+        const explicit = args.tabId as number | undefined;
+        const history = target === 'back' || target === 'forward';
+        if (history && explicit === undefined) throw new ToolError(`navigate "${target}" needs a tabId`);
+        const url = history ? undefined : navigationUrl(target);
+        if (url) await allowOpening(url, 'navigate', context);
+        const existing = explicit !== undefined ? explicit : (await sessionTab())?.id;
+        const tab = existing === undefined ? await openSessionTab(url, context) : await workTab(existing, context);
+        if (existing !== undefined) {
+            const start = url ? () => chrome.tabs.update(tab.id, { url }) : target === 'back' ? () => chrome.tabs.goBack(tab.id) : () => chrome.tabs.goForward(tab.id);
+            await leaveAndLoad(tab, start, args.force === true);
         }
-        await waitForLoad(tab.id);
         const loaded = await chrome.tabs.get(tab.id);
-        return observedResult(loaded as chrome.tabs.Tab & { id: number }, { ...describeTab(loaded), origin: originOf(loaded.url) }, args);
+        await markActive(loaded as WorkTab, context.source);
+        const result = { tabId: loaded.id, url: loaded.url, title: loaded.title };
+        return json(explicit === undefined ? { ...result, session: await sessionContext() } : result);
     },
 };
 
-export const TAB_TOOLS = [tabsList, tabCreate, tabClose, tabActivate, navigate];
+export const TAB_TOOLS = [tabsContext, tabsCreate, tabsClose, navigate];

@@ -1,0 +1,287 @@
+import { describe, expect, test } from 'bun:test';
+import { WEB_IO, WEB_TIMEOUTS, webFetch, webSearch } from '../src/tools/web.ts';
+import { GOOGLE_RESULTS, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
+import { ToolRegistry } from '../src/tools/registry.ts';
+
+const registry = new ToolRegistry().register(webSearch, webFetch);
+
+installFakeBrowser();
+
+const PRIVATE = 'Switchyard does not read local or private network addresses';
+const article = (topic: string) => `<title>${topic}</title><nav><a href="/">Home</a></nav><article><h1>${topic}</h1><p>${topic} body text with enough words to be the article.</p></article>`;
+
+async function fetchPages(urls: string[], extra: Record<string, unknown> = {}, signal?: AbortSignal) {
+    return body(await registry.call('web_fetch', { urls, ...extra }, { ...context(), signal }));
+}
+
+function errors(pages: { error?: string }[]) {
+    return pages.map(page => page.error);
+}
+
+describe('web_fetch', () => {
+    test('reads pages from search results without asking, without cookies and without opening tabs', async () => {
+        fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS, 'https://one.example/': article('One'), 'https://two.example/': article('Two') };
+        await registry.call('web_search', { query: 'tides' }, context());
+        fake.requests = [];
+
+        const result = await fetchPages(['https://one.example/a', 'https://two.example/b#section']);
+
+        expect(result).toEqual([
+            { url: 'https://one.example/a', title: 'One', text: '# One\nOne body text with enough words to be the article.' },
+            { url: 'https://two.example/b#section', title: 'Two', text: '# Two\nTwo body text with enough words to be the article.' },
+        ]);
+        expect(fake.confirms).toEqual([]);
+        expect(fake.requests.map(request => [request.url, request.method, request.credentials])).toEqual([
+            ['https://one.example/a', 'GET', 'omit'],
+            ['https://two.example/b#section', 'GET', 'omit'],
+        ]);
+    });
+
+    test('asks before reading a url that no search returned, and reports a refusal per page', async () => {
+        fake.pages = { 'https://other.example/': article('Other') };
+        fake.approve = false;
+
+        const result = await fetchPages(['https://other.example/page']);
+
+        expect(fake.confirms).toHaveLength(1);
+        expect(fake.confirms[0]!.tool).toBe('web_fetch');
+        expect(fake.confirms[0]!.summary).toContain('Open https://other.example/page');
+        expect(result).toEqual([{ url: 'https://other.example/page', title: '', text: '', error: 'The user did not allow acting on https://other.example' }]);
+        expect(fake.requests).toEqual([]);
+    });
+
+    test('reads an approved url that no search returned', async () => {
+        fake.pages = { 'https://other.example/': article('Other') };
+
+        const result = await fetchPages(['https://other.example/page']);
+
+        expect(fake.confirms).toHaveLength(1);
+        expect(result[0].title).toBe('Other');
+    });
+
+    test('refuses non-web urls without requesting them', async () => {
+        const result = await fetchPages(['file:///etc/passwd', 'chrome://settings']);
+
+        expect(errors(result)).toEqual(['Switchyard opens only http and https addresses', 'Switchyard opens only http and https addresses']);
+        expect(fake.requests).toEqual([]);
+        expect(fake.confirms).toEqual([]);
+    });
+
+    test('refuses local, loopback, private, link-local and shared IPv4 addresses without asking or requesting', async () => {
+        const urls = ['http://localhost:3000/', 'http://app.localhost/', 'http://127.0.0.1:9/', 'http://10.1.2.3/', 'http://169.254.169.254/latest', 'http://100.64.0.1/'];
+        const more = ['http://172.16.0.1/', 'http://192.168.1.1/', 'http://0.0.0.0/', 'http://2130706433/', 'http://LOCALHOST./'];
+
+        const pages = [...await fetchPages(urls), ...await fetchPages(more)];
+
+        expect(errors(pages)).toEqual(Array(urls.length + more.length).fill(PRIVATE));
+        expect(fake.requests).toEqual([]);
+        expect(fake.confirms).toEqual([]);
+    });
+
+    test('refuses loopback, private and link-local IPv6 addresses, including mapped IPv4', async () => {
+        const urls = ['http://[::1]/', 'http://[::]/', 'http://[fd12:3456::1]/', 'http://[fe80::1]/', 'http://[::ffff:127.0.0.1]/', 'http://[::ffff:192.168.0.1]/'];
+
+        expect(errors(await fetchPages(urls))).toEqual(Array(urls.length).fill(PRIVATE));
+        expect(fake.requests).toEqual([]);
+    });
+
+    test('reads public addresses that only look close to private ranges', async () => {
+        const urls = ['http://172.32.0.1/', 'http://100.128.0.1/', 'http://192.169.0.1/', 'http://[2001:db8::1]/', 'http://localhost.example/'];
+        fake.pages = Object.fromEntries(urls.map(url => [url, article('Public')]));
+
+        expect(errors(await fetchPages(urls))).toEqual(Array(urls.length).fill(undefined));
+    });
+
+    test('refuses a page that redirected to a private address', async () => {
+        fake.pages = { 'https://jump.example/': { body: article('Router'), finalUrl: 'http://192.168.0.1/admin' } };
+
+        const [page] = await fetchPages(['https://jump.example/']);
+
+        expect(page).toEqual({ url: 'https://jump.example/', title: '', text: '', error: PRIVATE });
+    });
+
+    test('returns plain text, markdown, JSON and CSV as they are', async () => {
+        fake.pages = {
+            'https://a.example/notes.txt': { body: 'plain notes', type: 'text/plain; charset=utf-8' },
+            'https://a.example/readme.md': { body: '# Readme', type: 'text/markdown' },
+            'https://a.example/data.json': { body: '{"a":1}', type: 'application/json' },
+            'https://a.example/table.csv': { body: 'a,b\n1,2', type: 'text/csv' },
+            'https://a.example/page.xhtml': { body: article('Strict'), type: 'application/xhtml+xml' },
+        };
+
+        const pages = await fetchPages(Object.keys(fake.pages));
+
+        expect(pages.map((page: { title: string }) => page.title)).toEqual(['', '', '', '', 'Strict']);
+        expect(pages.map((page: { text: string }) => page.text)).toEqual(['plain notes', '# Readme', '{"a":1}', 'a,b\n1,2', '# Strict\nStrict body text with enough words to be the article.']);
+    });
+
+    test('names the content type it cannot read', async () => {
+        fake.pages = {
+            'https://a.example/paper.pdf': { body: '%PDF-1.7', type: 'application/pdf' },
+            'https://a.example/logo.png': { body: new Uint8Array([137, 80, 78, 71]), type: 'image/png' },
+            'https://a.example/blob': { body: 'x', type: '' },
+        };
+
+        const pages = await fetchPages(Object.keys(fake.pages));
+
+        expect(errors(pages)).toEqual(['Cannot read application/pdf content', 'Cannot read image/png content', 'Cannot read content without a type']);
+    });
+
+    test('reports an error status and an unreachable server per page', async () => {
+        fake.pages = { 'https://gone.example/': { body: article('Missing'), status: 404 }, 'https://down.example/': { fail: 'Failed to fetch' } };
+
+        const pages = await fetchPages(['https://gone.example/', 'https://down.example/']);
+
+        expect(errors(pages)).toEqual(['The server answered 404', 'Failed to fetch']);
+    });
+
+    test('stops reading a body at 5 MB', async () => {
+        fake.pages = { 'https://big.example/': { body: 'a'.repeat(6 * 1024 * 1024), type: 'text/plain' } };
+
+        const [page] = await fetchPages(['https://big.example/'], { max_chars_per_page: 500 });
+
+        expect(page.text).toEndWith(`[truncated: 500 of ${5 * 1024 * 1024} characters]`);
+    });
+
+    test('truncates long pages with a note and keeps text at the limit whole', async () => {
+        fake.pages = { 'https://long.example/': `<article><p>${'word '.repeat(400)}</p></article>`, 'https://exact.example/': `<article><p>${'x'.repeat(500)}</p></article>` };
+
+        const [long, exact] = await fetchPages(['https://long.example/', 'https://exact.example/'], { max_chars_per_page: 500 });
+
+        expect(long.text.startsWith('word word')).toBe(true);
+        expect(long.text).toContain('[truncated: 500 of 1999 characters]');
+        expect(exact.text).toBe('x'.repeat(500));
+    });
+
+    test('reads at most four pages at once', async () => {
+        const urls = ['a', 'b', 'c', 'd', 'e', 'f'].map(name => `https://${name}.example/`);
+        fake.pages = Object.fromEntries(urls.map(url => [url, article(url)]));
+
+        const result = await fetchPages(urls);
+
+        expect(result).toHaveLength(6);
+        expect(fake.maxInFlight).toBe(4);
+        expect(fake.requests).toHaveLength(6);
+    });
+
+    test('accepts between one and six urls', async () => {
+        expect(errorText(await registry.call('web_fetch', { urls: [] }, context()))).toContain('urls');
+        expect(errorText(await registry.call('web_fetch', { urls: Array(7).fill('https://a.example/') }, context()))).toContain('urls');
+    });
+
+    test('shortens very long urls in the permission prompt', async () => {
+        const url = `https://long.example/${'a'.repeat(300)}`;
+
+        await fetchPages([url]);
+
+        expect(fake.confirms[0]!.summary).toContain(`Open ${url.slice(0, 200)}… on https://long.example`);
+    });
+});
+
+describe('time limits and stopping', () => {
+    test('asks Exa soon after a site stays silent instead of waiting the whole page time', async () => {
+        WEB_TIMEOUTS.directMs = 20;
+        WEB_TIMEOUTS.fetchMs = 5_000;
+        fake.pages = { 'https://silent.example/': { hang: true } };
+        WEB_IO.exa = async () => '# Silent\nURL: https://silent.example/\n\nRead through Exa.';
+        const started = Date.now();
+
+        const [page] = await fetchPages(['https://silent.example/']);
+
+        expect(page.via).toBe('exa');
+        expect(Date.now() - started).toBeLessThan(1_000);
+    });
+
+    test('gives up on a page that does not answer in time', async () => {
+        WEB_TIMEOUTS.directMs = 20;
+        fake.pages = { 'https://stuck.example/': { hang: true }, 'https://fine.example/': article('Fine') };
+
+        const [stuck, fine] = await fetchPages(['https://stuck.example/', 'https://fine.example/']);
+
+        expect(stuck.error).toBe('The page did not answer in time');
+        expect(fine.title).toBe('Fine');
+    });
+
+    test('requests nothing when the agent was already stopped', async () => {
+        const controller = new AbortController();
+        controller.abort();
+
+        const pages = await fetchPages(['https://a.example/', 'https://b.example/'], {}, controller.signal);
+
+        expect(errors(pages)).toEqual(['Stopped by the user', 'Stopped by the user']);
+        expect(fake.requests).toEqual([]);
+    });
+
+    test('stopping keeps the pages already read, aborts those in flight and starts no more', async () => {
+        const controller = new AbortController();
+        const urls = ['a', 'b', 'c', 'd', 'e', 'f'].map(name => `https://${name}.example/`);
+        fake.pages = Object.fromEntries(urls.map(url => [url, url === urls[0] ? `<article><p>Text of ${url}</p></article>` : { hang: true }]));
+        fake.onFetch = (url) => { if (url === urls[4]) setTimeout(() => controller.abort(), 5); };
+
+        const pages = await fetchPages(urls, {}, controller.signal);
+
+        expect(pages[0].text).toBe(`Text of ${urls[0]}`);
+        expect(errors(pages.slice(1))).toEqual(Array(5).fill('Stopped by the user'));
+        expect(fake.requests.map(request => request.url)).toEqual(urls.slice(0, 5));
+    });
+});
+
+describe('web_fetch with Exa as a second reader', () => {
+    function exaReads(text: string | Error) {
+        const calls: Record<string, unknown>[] = [];
+        WEB_IO.exa = async (_tool, args) => {
+            calls.push(args);
+            if (text instanceof Error) throw text;
+            return text;
+        };
+        return calls;
+    }
+
+    test('reads a page the site refused through Exa and says so', async () => {
+        fake.pages = { 'https://blocked.example/': { body: 'Forbidden', status: 403 } };
+        const calls = exaReads('# Blocked article\nURL: https://blocked.example/a\n\nThe full article text.');
+
+        const [page] = await fetchPages(['https://blocked.example/a'], { max_chars_per_page: 900 });
+
+        expect(page).toEqual({ url: 'https://blocked.example/a', title: 'Blocked article', text: 'The full article text.', via: 'exa' });
+        expect(calls).toEqual([{ urls: ['https://blocked.example/a'], maxCharacters: 900 }]);
+    });
+
+    test('reads a page that renders its text with JavaScript through Exa when Exa has more of it', async () => {
+        fake.pages = { 'https://app.example/': '<title>App</title><div id="root"></div>' };
+        exaReads(`# App\nURL: https://app.example/\n\n${'Rendered paragraph. '.repeat(40)}`);
+
+        const [page] = await fetchPages(['https://app.example/']);
+
+        expect(page.via).toBe('exa');
+        expect(page.text).toContain('Rendered paragraph.');
+    });
+
+    test('keeps a full page read directly without asking Exa', async () => {
+        fake.pages = { 'https://long.example/': article('Long '.repeat(120)) };
+        const calls = exaReads('# Other\n\nother');
+
+        const [page] = await fetchPages(['https://long.example/']);
+
+        expect(page.via).toBeUndefined();
+        expect(calls).toEqual([]);
+    });
+
+    test('keeps the site error when Exa cannot read the page either', async () => {
+        fake.pages = { 'https://blocked.example/': { body: 'Forbidden', status: 403 } };
+        exaReads(new Error('Exa answered HTTP 502'));
+
+        const [page] = await fetchPages(['https://blocked.example/a']);
+
+        expect(page.error).toBe('The server answered 403');
+    });
+
+    test('never hands a private address to Exa', async () => {
+        const calls = exaReads('# Router\n\nadmin');
+
+        const [page] = await fetchPages(['http://192.168.1.1/']);
+
+        expect(page.error).toBe(PRIVATE);
+        expect(calls).toEqual([]);
+    });
+});

@@ -1,0 +1,226 @@
+import { addTab, commandsOf, fake, resetChrome } from './fake-chrome.ts';
+import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { endPresence } from '../src/background/presence.ts';
+import { locateRef } from '../src/content/snapshot.ts';
+import { computer } from '../src/tools/computer.ts';
+import { ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
+
+const registry = new ToolRegistry().register(computer);
+let asked: ConfirmRequest[];
+let approve: boolean;
+let viewport: { width: number; height: number };
+let deviceScale: number;
+let draws: number[][];
+const context: ToolContext = { source: 'panel', confirm: async (request) => { asked.push(request); return approve; } };
+const globals = globalThis as unknown as Record<string, unknown>;
+const saved = { createImageBitmap: globals.createImageBitmap, OffscreenCanvas: globals.OffscreenCanvas };
+
+class FakeCanvas {
+    constructor(readonly width: number, readonly height: number) {}
+    getContext() {
+        return { drawImage: (_image: unknown, ...rect: number[]) => { draws.push([...rect, this.width, this.height]); } };
+    }
+    async convertToBlob() {
+        return new Blob(['jpeg']);
+    }
+}
+
+beforeAll(() => {
+    globals.createImageBitmap = async () => ({ width: viewport.width * deviceScale, height: viewport.height * deviceScale, close() {} });
+    globals.OffscreenCanvas = FakeCanvas;
+});
+
+afterAll(() => {
+    globals.createImageBitmap = saved.createImageBitmap;
+    globals.OffscreenCanvas = saved.OffscreenCanvas;
+});
+
+let tab: ReturnType<typeof addTab>;
+
+beforeEach(() => {
+    resetChrome();
+    endPresence();
+    asked = [];
+    approve = true;
+    draws = [];
+    viewport = { width: 1280, height: 800 };
+    deviceScale = 1;
+    tab = addTab({ url: 'https://shop.example/', active: true });
+    fake.script = (func, args) => func === locateRef
+        ? (args[0] === 'ref_5' ? { x: 100, y: 200, tag: 'button', editable: false, offscreen: false } : null)
+        : undefined;
+    fake.command = (method) => {
+        if (method === 'Page.getLayoutMetrics') return { cssLayoutViewport: { clientWidth: viewport.width, clientHeight: viewport.height } };
+        if (method === 'Page.captureScreenshot') return { data: btoa('png') };
+        return {};
+    };
+});
+
+function textOf(result: ToolResult) {
+    const part = result.content[0]!;
+    if (part.type !== 'text') throw new Error('Expected text');
+    return part.text;
+}
+
+async function run(args: Record<string, unknown>) {
+    const result = await registry.call('computer', { tabId: tab.id, ...args }, context);
+    if (result.isError) throw new Error(textOf(result));
+    return result;
+}
+
+function mouseEvents() {
+    return commandsOf('Input.dispatchMouseEvent').map(params => ({ type: params!.type, x: params!.x, y: params!.y, button: params!.button, clickCount: params!.clickCount, modifiers: params!.modifiers }));
+}
+
+test('left_click presses and releases at a coordinate', async () => {
+    await run({ action: 'left_click', coordinate: [40, 60] });
+    expect(mouseEvents().map(event => [event.type, event.x, event.y, event.button])).toEqual([
+        ['mouseMoved', 40, 60, undefined],
+        ['mousePressed', 40, 60, 'left'],
+        ['mouseReleased', 40, 60, 'left'],
+    ]);
+});
+
+test('a click can target a ref instead of a coordinate', async () => {
+    const result = await run({ action: 'left_click', ref: 'ref_5' });
+    expect(mouseEvents().filter(event => event.type === 'mousePressed').map(event => [event.x, event.y])).toEqual([[100, 200]]);
+    expect(textOf(result)).toContain('ref_5');
+});
+
+test('a stale ref is an error and sends no input', async () => {
+    const result = await registry.call('computer', { tabId: tab.id, action: 'left_click', ref: 'ref_9' }, context);
+    expect(result.isError).toBe(true);
+    expect(mouseEvents()).toEqual([]);
+});
+
+test('right, double and triple clicks use the right button and click counts', async () => {
+    await run({ action: 'right_click', coordinate: [1, 1] });
+    await run({ action: 'double_click', coordinate: [1, 1] });
+    await run({ action: 'triple_click', coordinate: [1, 1] });
+    const presses = mouseEvents().filter(event => event.type === 'mousePressed').map(event => [event.button, event.clickCount]);
+    expect(presses).toEqual([['right', 1], ['left', 1], ['left', 2], ['left', 1], ['left', 2], ['left', 3]]);
+});
+
+test('modifiers are held during a click', async () => {
+    await run({ action: 'left_click', coordinate: [5, 5], modifiers: 'ctrl+shift' });
+    expect(mouseEvents().filter(event => event.type === 'mousePressed').map(event => event.modifiers)).toEqual([10]);
+});
+
+test('a click needs a coordinate or a ref', async () => {
+    expect((await registry.call('computer', { tabId: tab.id, action: 'left_click' }, context)).isError).toBe(true);
+    expect((await registry.call('computer', { tabId: tab.id, action: 'left_click', coordinate: [1] }, context)).isError).toBe(true);
+});
+
+test('page actions need a tabId', async () => {
+    expect((await registry.call('computer', { action: 'screenshot' }, context)).isError).toBe(true);
+});
+
+test('type inserts text into the focused element after site approval', async () => {
+    fake.local.settings = { askBeforeActing: true };
+    await run({ action: 'type', text: 'Lisbon' });
+    expect(commandsOf('Input.insertText')).toEqual([{ text: 'Lisbon' }]);
+    expect(asked).toHaveLength(1);
+});
+
+test('declining site approval sends no input', async () => {
+    fake.local.settings = { askBeforeActing: true };
+    approve = false;
+    const results = [
+        await registry.call('computer', { tabId: tab.id, action: 'type', text: 'x' }, context),
+        await registry.call('computer', { tabId: tab.id, action: 'left_click', coordinate: [1, 1] }, context),
+        await registry.call('computer', { tabId: tab.id, action: 'key', text: 'Enter' }, context),
+        await registry.call('computer', { tabId: tab.id, action: 'left_click_drag', start_coordinate: [1, 1], coordinate: [9, 9] }, context),
+    ];
+    expect(results.every(result => result.isError)).toBe(true);
+    expect(fake.commands.filter(command => command.method.startsWith('Input.'))).toEqual([]);
+});
+
+test('input is refused on pages that are not http or https', async () => {
+    tab.url = 'chrome://settings/';
+    const result = await registry.call('computer', { tabId: tab.id, action: 'left_click', coordinate: [1, 1] }, context);
+    expect(result.isError).toBe(true);
+    expect(mouseEvents()).toEqual([]);
+});
+
+test('no computer action reads or touches pages that are not http or https', async () => {
+    tab.url = 'file:///home/me/.env';
+    for (const args of [{ action: 'screenshot' }, { action: 'zoom', region: [0, 0, 5, 5] }, { action: 'scroll', scroll_direction: 'down' }, { action: 'hover', coordinate: [1, 1] }]) {
+        expect((await registry.call('computer', { tabId: tab.id, ...args }, context)).isError).toBe(true);
+    }
+    expect(fake.commands).toEqual([]);
+});
+
+test('key presses space-separated combos, repeated', async () => {
+    await run({ action: 'key', text: 'ctrl+a Delete', repeat: 2 });
+    const downs = commandsOf('Input.dispatchKeyEvent').filter(params => params!.type !== 'keyUp').map(params => [params!.key, params!.modifiers]);
+    expect(downs).toEqual([['a', 2], ['Delete', 0], ['a', 2], ['Delete', 0]]);
+});
+
+test('key refuses page zoom shortcuts', async () => {
+    for (const text of ['ctrl+plus', 'ctrl+=', 'cmd+minus', 'ctrl+0', 'ctrl+-']) {
+        expect((await registry.call('computer', { tabId: tab.id, action: 'key', text }, context)).isError).toBe(true);
+    }
+    expect(commandsOf('Input.dispatchKeyEvent')).toEqual([]);
+});
+
+test('scroll turns ticks into wheel deltas, at the viewport center by default', async () => {
+    await run({ action: 'scroll', scroll_direction: 'down' });
+    await run({ action: 'scroll', scroll_direction: 'left', scroll_amount: 2, coordinate: [10, 20] });
+    const wheels = commandsOf('Input.dispatchMouseEvent').filter(params => params!.type === 'mouseWheel').map(params => [params!.x, params!.y, params!.deltaX, params!.deltaY]);
+    expect(wheels).toEqual([[640, 400, 0, 300], [10, 20, -200, 0]]);
+});
+
+test('scroll_to brings a ref into view without mouse input', async () => {
+    const result = await run({ action: 'scroll_to', ref: 'ref_5' });
+    expect(fake.injections.some(injection => injection.func === locateRef && injection.args[0] === 'ref_5')).toBe(true);
+    expect(mouseEvents()).toEqual([]);
+    expect(textOf(result)).toContain('ref_5');
+});
+
+test('hover moves the mouse without pressing', async () => {
+    await run({ action: 'hover', ref: 'ref_5' });
+    expect(mouseEvents().map(event => event.type)).toEqual(['mouseMoved']);
+});
+
+test('left_click_drag presses at the start and releases at the end', async () => {
+    await run({ action: 'left_click_drag', start_coordinate: [10, 10], coordinate: [110, 60] });
+    const events = mouseEvents();
+    expect(events.find(event => event.type === 'mousePressed')).toMatchObject({ x: 10, y: 10 });
+    expect(events.at(-1)).toMatchObject({ type: 'mouseReleased', x: 110, y: 60 });
+    expect(events.filter(event => event.type === 'mouseMoved').length).toBeGreaterThan(2);
+});
+
+test('screenshot reports the viewport and maps later coordinates from image pixels', async () => {
+    viewport = { width: 1920, height: 1080 };
+    deviceScale = 2;
+    const result = await run({ action: 'screenshot' });
+    expect(result.content[1]).toMatchObject({ type: 'image', mimeType: 'image/jpeg' });
+    const info = JSON.parse(textOf(result));
+    expect(info.viewport).toEqual({ width: 1920, height: 1080 });
+    expect(info.image).toEqual({ width: 1568, height: 882 });
+    expect(draws.at(-1)).toEqual([0, 0, 3840, 2160, 0, 0, 1568, 882, 1568, 882]);
+    await run({ action: 'left_click', coordinate: [784, 441] });
+    expect(mouseEvents().find(event => event.type === 'mousePressed')).toMatchObject({ x: 960, y: 540 });
+});
+
+test('zoom crops a region of the viewport at device resolution', async () => {
+    deviceScale = 2;
+    const result = await run({ action: 'zoom', region: [100, 50, 300, 150] });
+    expect(result.content[1]).toMatchObject({ type: 'image' });
+    expect(draws.at(-1)).toEqual([200, 100, 400, 200, 0, 0, 400, 200, 400, 200]);
+});
+
+test('zoom needs a region with positive size', async () => {
+    expect((await registry.call('computer', { tabId: tab.id, action: 'zoom', region: [10, 10, 5, 20] }, context)).isError).toBe(true);
+});
+
+test('wait pauses for up to 10 seconds', async () => {
+    const started = Date.now();
+    await run({ action: 'wait', duration: 0.05 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(40);
+    expect((await registry.call('computer', { tabId: tab.id, action: 'wait', duration: 11 }, context)).isError).toBe(true);
+});
+
+test('unknown actions are rejected', async () => {
+    expect((await registry.call('computer', { tabId: tab.id, action: 'javascript' }, context)).isError).toBe(true);
+});

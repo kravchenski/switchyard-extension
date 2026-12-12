@@ -100,3 +100,15 @@ export function chatStream(settings: Settings): ChatStream {
         }
     };
 }
+
+export async function completeChat(settings: Settings, chat: ChatRequest, signal: AbortSignal): Promise<string> {
+    const response = await request(settings, '/v1/chat/completions', {
+        method: 'POST',
+        headers: headers(settings),
+        body: JSON.stringify({ ...chat, stream: false }),
+        signal,
+    });
+    if (!response.ok) throw await failure(response);
+    const body = await response.json() as { choices?: { message?: { content?: string | null } }[] };
+    return body.choices?.[0]?.message?.content ?? '';
+}

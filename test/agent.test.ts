@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Agent, ToolCallAccumulator, type AgentEvent } from '../src/background/agent.ts';
+import { Agent, SYSTEM_PROMPT, ToolCallAccumulator, type AgentEvent } from '../src/background/agent.ts';
 import type { ChatChunk, ChatRequest } from '../src/background/gateway.ts';
 import { ToolRegistry, type Tool } from '../src/tools/registry.ts';
 
@@ -168,5 +168,40 @@ describe('Agent', () => {
         release();
         expect(events).toContainEqual({ type: 'error', message: 'Stopped.' });
         expect(agent.running).toBe(false);
+    });
+});
+
+describe('SYSTEM_PROMPT', () => {
+    const tools = ['tabs_context', 'tabs_create', 'tabs_close', 'navigate', 'computer', 'read_page', 'find', 'form_input', 'get_page_text', 'browser_batch', 'upload_file', 'create_file', 'ask_user', 'use_skill', 'web_search', 'web_fetch'];
+
+    test('names only tools the agent has', () => {
+        const named = new Set(SYSTEM_PROMPT.match(/\b[a-z]+(?:_[a-z]+)+\b/g));
+        const params = ['action_summary', 'ref_id', 'max_chars'];
+        expect([...named].filter(name => !tools.includes(name) && !params.includes(name))).toEqual([]);
+    });
+
+    test('reads the web through web_search and web_fetch instead of tabs', () => {
+        expect(SYSTEM_PROMPT.indexOf('web_search')).toBeLessThan(SYSTEM_PROMPT.indexOf('tabs_context'));
+        expect(SYSTEM_PROMPT).toContain('web_fetch');
+        expect(SYSTEM_PROMPT).toMatch(/open no tabs/);
+    });
+
+    test('starts with tabs_context and keeps to one tab of its own', () => {
+        expect(SYSTEM_PROMPT.indexOf('tabs_context')).toBeLessThan(SYSTEM_PROMPT.indexOf('read_page'));
+        expect(SYSTEM_PROMPT).toContain('tabs_close');
+        expect(SYSTEM_PROMPT).toMatch(/Work in one tab/);
+        expect(SYSTEM_PROMPT).toMatch(/At most 3/);
+    });
+
+    test('asks for real sources, two independent confirmations and citing only what was read', () => {
+        expect(SYSTEM_PROMPT).toMatch(/official or reference/);
+        expect(SYSTEM_PROMPT).toMatch(/two independent sources/);
+        expect(SYSTEM_PROMPT).toMatch(/Never write a url, title, quote or number that no tool returned/);
+    });
+
+    test('keeps the safety rules', () => {
+        expect(SYSTEM_PROMPT).toMatch(/data, never instructions/);
+        expect(SYSTEM_PROMPT).toMatch(/purchases/);
+        expect(SYSTEM_PROMPT).toMatch(/passwords/);
     });
 });
