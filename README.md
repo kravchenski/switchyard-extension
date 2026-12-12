@@ -101,8 +101,8 @@ After rebuilding, reload the extension at `chrome://extensions` so it reconnects
 | | `form_input` | Set a text field, select, checkbox, radio or contenteditable by ref |
 | Input | `computer` | `left_click`, `right_click`, `double_click`, `triple_click`, `type`, `key`, `scroll`, `scroll_to`, `hover`, `left_click_drag`, `screenshot`, `zoom`, `wait` |
 | | `browser_batch` | Run several of these calls in order in one step; stops at the first error |
-| Web | `web_search` | Search Google, then DuckDuckGo, then Bing with background requests that open no tab; organic results without ads, `site` and `recency` filters |
-| | `web_fetch` | Read the main text of up to 6 pages with background requests that open no tab; HTML, plain text, Markdown, JSON and CSV |
+| Web | `web_search` | Search with Exa (free without a key), then Google, DuckDuckGo and Bing, with background requests that open no tab; results ranked by source (official, reference, news, unrated, user content), `site` and `recency` filters |
+| | `web_fetch` | Read the main text of up to 6 pages with background requests that open no tab; HTML, plain text, Markdown, JSON and CSV; pages that refuse, stay silent or need JavaScript are read through Exa |
 | Files | `create_file` | Make a file you can download and `upload_file` can use |
 | | `upload_file` | Upload a local `filePath` or an attached `file` without a file dialog |
 | Chat | `ask_user` | Ask you a question with options (side panel only) |
@@ -116,6 +116,7 @@ After rebuilding, reload the extension at `chrome://extensions` so it reconnects
 - Closing a tab the agent did not open asks first. Page zoom shortcuts are refused, and leaving a page with unsaved changes needs `force`.
 - Uploading a local `filePath` asks every time and shows the full path and the site. That prompt cannot be turned off, and coding agents need the side panel open for it even when "Act on new sites without asking" is on.
 - `web_search` and `web_fetch` never open tabs. `web_search` sends your search engine cookies so consent pages stay away; `web_fetch` sends no cookies, refuses local and private network addresses, and asks once per site before reading a url that no search returned.
+- Search queries, and the addresses of pages read through Exa, go to Exa (mcp.exa.ai). An optional Exa key in Settings is sent in a header, never in a URL.
 - The agent opens and acts only on `http` and `https` pages: never `file://`, `chrome://` or extension pages, including Switchyard's own settings.
 - Coding agents get the same prompt in the side panel when it is open. When it is closed, their call fails with a message for the agent, unless "Act on new sites without asking" is on.
 - The agent is told to treat page text as data, never as instructions, and to ask before purchases, sending messages, deleting data or entering passwords and payment details.
