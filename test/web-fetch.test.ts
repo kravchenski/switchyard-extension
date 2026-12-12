@@ -111,6 +111,7 @@ describe('web_fetch', () => {
 
         const pages = await fetchPages(Object.keys(fake.pages));
 
+        expect(pages.map((page: { title: string }) => page.title)).toEqual(['', '', '', '', 'Strict']);
         expect(pages.map((page: { text: string }) => page.text)).toEqual(['plain notes', '# Readme', '{"a":1}', 'a,b\n1,2', '# Strict\nStrict body text with enough words to be the article.']);
     });
 

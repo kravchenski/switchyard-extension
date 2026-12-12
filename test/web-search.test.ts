@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setSystemTime, test } from 'bun:test';
 import { WEB_TIMEOUTS, webSearch } from '../src/tools/web.ts';
 import { BING_EMPTY, DUCK_CHALLENGE, GOOGLE_CONSENT, GOOGLE_RESULTS, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
@@ -86,6 +86,24 @@ describe('web_search', () => {
             { engine: 'google', reason: 'consent page' },
             { engine: 'duckduckgo', reason: 'resting after a captcha' },
         ]);
+    });
+
+    test('tries a resting engine again once ten minutes have passed', async () => {
+        fake.pages = { 'https://www.google.com/search': GOOGLE_CONSENT, 'https://html.duckduckgo.com/html/': DUCK_CHALLENGE, 'https://www.bing.com/search': BING_RESULTS };
+        const start = Date.now();
+        try {
+            await registry.call('web_search', { query: 'tides' }, context());
+            setSystemTime(start + 9 * 60_000);
+            await registry.call('web_search', { query: 'tides' }, context());
+            setSystemTime(start + 11 * 60_000);
+            fake.requests = [];
+
+            await registry.call('web_search', { query: 'currents' }, context());
+        } finally {
+            setSystemTime();
+        }
+
+        expect(hosts()).toEqual(['www.google.com', 'html.duckduckgo.com', 'www.bing.com']);
     });
 
     test('reports and rests Google when it serves only a page that needs JavaScript', async () => {

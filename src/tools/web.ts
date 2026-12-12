@@ -130,7 +130,6 @@ export const webSearch: Tool = {
         const skipped: Skipped[] = [];
         const resting = await restingEngines();
         for (const engine of ENGINES) {
-            searchStopped(context.signal);
             const rested = resting[engine.name];
             if (rested && rested.until > Date.now()) {
                 skipped.push({ engine: engine.name, reason: rested.reason });
@@ -176,7 +175,7 @@ function truncate(text: string, maxChars: number) {
 }
 
 async function readPage(target: string, signal: AbortSignal) {
-    const response = await WEB_IO.fetch(target, { credentials: 'omit', redirect: 'follow', headers: { accept: HTML_ACCEPT }, signal });
+    const response = await WEB_IO.fetch(target, { credentials: 'omit', headers: { accept: HTML_ACCEPT }, signal });
     try {
         const finalUrl = response.url || target;
         refusePrivate(finalUrl);
