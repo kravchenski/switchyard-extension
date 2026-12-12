@@ -23,11 +23,13 @@ export interface ToolResult {
 
 export type ToolSource = 'panel' | 'bridge';
 
+export type Confirmation = boolean | 'auto';
+
 export interface ToolContext {
     source: ToolSource;
     signal?: AbortSignal;
-    /** Asks the user before a sensitive action; resolves false when declined. */
-    confirm(request: ConfirmRequest): Promise<boolean>;
+    /** Asks the user before a sensitive action; resolves false when declined and 'auto' when a setting allowed it without asking. */
+    confirm(request: ConfirmRequest): Promise<Confirmation>;
     /** Asks the user a question in the side panel; only the panel agent has it. */
     ask?(request: AskRequest, signal?: AbortSignal): Promise<string>;
 }

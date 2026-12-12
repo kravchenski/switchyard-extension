@@ -1,7 +1,7 @@
 import { pageText, snapshotPage } from '../content/snapshot.ts';
 import { runInTab } from '../background/scripting.ts';
 import { workTab } from '../background/session.ts';
-import { ensureReadAllowed } from '../background/permissions.ts';
+import { ensureOnSite, ensureReadAllowed } from '../background/permissions.ts';
 import { completeChat } from '../background/gateway.ts';
 import { loadSettings } from '../shared/settings.ts';
 import { applyModelOrder, rankCandidates, type RankedMatch } from './find-rank.ts';
@@ -31,14 +31,15 @@ export const readPage: Tool = {
     },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
-        await ensureReadAllowed(tab, 'read_page', context);
+        const grant = await ensureReadAllowed(tab, 'read_page', context);
         const rootRef = args.ref_id as string | undefined;
-        const snapshot = await runInTab(tab, snapshotPage, {
+        const snapshot = await runInTab(grant, snapshotPage, {
             mode: (args.filter as 'interactive' | 'all' | undefined) ?? 'all',
             maxChars: (args.max_chars as number | undefined) ?? DEFAULT_MAX_CHARS,
             depth: (args.depth as number | undefined) ?? 15,
             ...rootRef ? { rootRef } : {},
         });
+        ensureOnSite(grant, snapshot.url);
         if (snapshot.missingRef) throw new ToolError(`No element ${rootRef} on the page; call read_page without ref_id or find to get current refs.`);
         const { width, height, scrollY, pageHeight } = snapshot.viewport;
         return text([
@@ -97,9 +98,10 @@ export const find: Tool = {
     },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
-        await ensureReadAllowed(tab, 'find', context);
+        const grant = await ensureReadAllowed(tab, 'find', context);
         const query = args.query as string;
-        const snapshot = await runInTab(tab, snapshotPage, { mode: 'interactive', maxChars: 0, candidates: true });
+        const snapshot = await runInTab(grant, snapshotPage, { mode: 'interactive', maxChars: 0, candidates: true });
+        ensureOnSite(grant, snapshot.url);
         const ranked = rankCandidates(query, snapshot.candidates ?? []);
         const matches = ranked.ambiguous ? await modelOrder(query, ranked.matches, context.signal) : ranked.matches;
         if (!matches.length) return text(`${header(snapshot, tab.id)}\n\nNo elements match ${JSON.stringify(query)}. Try other words, or read_page with filter "interactive".`);
@@ -117,8 +119,9 @@ export const getPageText: Tool = {
     inputSchema: { type: 'object', properties: { tabId, max_chars: maxChars }, required: ['tabId'] },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
-        await ensureReadAllowed(tab, 'get_page_text', context);
-        const page = await runInTab(tab, pageText, (args.max_chars as number | undefined) ?? DEFAULT_MAX_CHARS);
+        const grant = await ensureReadAllowed(tab, 'get_page_text', context);
+        const page = await runInTab(grant, pageText, (args.max_chars as number | undefined) ?? DEFAULT_MAX_CHARS);
+        ensureOnSite(grant, page.url);
         const cut = page.totalChars > page.text.length ? `\n\n[Truncated: showing ${page.text.length} of ${page.totalChars} characters.]` : '';
         return text(`${header(page, tab.id)}\n\n${page.text}${cut}`);
     },

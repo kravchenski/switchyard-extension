@@ -1,6 +1,6 @@
 import type { AgentEvent } from '../background/agent.ts';
 import { PANEL_PORT, type BackgroundToPanel, type BridgeStatus, type PanelToBackground } from '../shared/messages.ts';
-import { formatSize, MAX_ATTACHMENT_BYTES, type Attachment } from '../shared/attachments.ts';
+import { createdByLabel, formatSize, MAX_ATTACHMENT_BYTES, type Attachment } from '../shared/attachments.ts';
 import { loadSettings, saveSettings } from '../shared/settings.ts';
 import { renderMarkdown } from './markdown.ts';
 import { filterModels } from './model-filter.ts';
@@ -316,7 +316,7 @@ function renderFile(file: Extract<AgentEvent, { type: 'file' }>) {
     const name = document.createElement('strong');
     name.textContent = file.name;
     const meta = document.createElement('span');
-    meta.textContent = `Created by Switchyard · ${formatSize(file.size)}`;
+    meta.textContent = `${createdByLabel(file.source)} · ${formatSize(file.size)}`;
     info.append(name, meta);
     const download = document.createElement('a');
     download.className = 'button outline';

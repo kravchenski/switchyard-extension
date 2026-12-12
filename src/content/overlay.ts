@@ -52,12 +52,6 @@ export function hideOverlay() {
     document.getElementById('switchyard-overlay')?.remove();
 }
 
-/** Hides the overlay while a screenshot is taken so the model sees the page as it is. */
-export function setOverlayVisible(visible: boolean) {
-    const host = document.getElementById('switchyard-overlay');
-    if (host) host.style.visibility = visible ? 'visible' : 'hidden';
-}
-
 /** Glides the cursor to a viewport point and, for a click, draws a ripple there. Resolves when it has arrived. */
 export async function moveCursor(x: number, y: number, press: boolean) {
     const root = document.getElementById('switchyard-overlay')?.shadowRoot;
@@ -81,4 +75,19 @@ export async function moveCursor(x: number, y: number, press: boolean) {
     ripple.style.top = `${y}px`;
     root.append(ripple);
     setTimeout(() => ripple.remove(), 500);
+}
+
+/** The viewport rectangles the overlay draws on: the frame's edges, the status bar, the cursor and its ripples, with room for their glow. */
+export function overlayBoxes() {
+    const EDGE = 3;
+    const GLOW = 10;
+    const root = document.getElementById('switchyard-overlay')?.shadowRoot;
+    if (!root) return [];
+    const width = innerWidth;
+    const height = innerHeight;
+    const edges = root.querySelector<HTMLElement>('.frame')?.hidden === false
+        ? [{ x: 0, y: 0, width, height: EDGE }, { x: 0, y: height - EDGE, width, height: EDGE }, { x: 0, y: 0, width: EDGE, height }, { x: width - EDGE, y: 0, width: EDGE, height }]
+        : [];
+    const parts = [...root.querySelectorAll('.bar:not([hidden]), .cursor, .ripple')].map(part => part.getBoundingClientRect()).filter(box => box.width > 0 && box.height > 0);
+    return [...edges, ...parts.map(box => ({ x: box.left - GLOW, y: box.top - GLOW, width: box.width + GLOW * 2, height: box.height + GLOW * 2 }))];
 }

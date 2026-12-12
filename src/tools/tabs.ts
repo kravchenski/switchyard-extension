@@ -1,8 +1,9 @@
 import { markActive } from '../background/presence.ts';
 import { leaveAndLoad } from '../background/navigation.ts';
-import { createdTabIds, forgetTabs, openSessionTab, originOf, resolveTab, sessionTab, sessionTabs, waitForLoad, workTab, type WorkTab } from '../background/session.ts';
+import { createdTabIds, forgetTabs, isScriptable, openSessionTab, originOf, resolveTab, sessionTab, sessionTabs, waitForLoad, workTab, type WorkTab } from '../background/session.ts';
 import { json, ToolError, type Tool, type ToolContext } from './registry.ts';
-import { ensureOriginAllowed, ensureUrlAllowed, tabLabel, tabView, webOrigin } from '../background/permissions.ts';
+import { ensureOriginAllowed, ensureSiteAllowed, ensureUrlAllowed, tabLabel, tabView, webOrigin } from '../background/permissions.ts';
+import { loadSettings } from '../shared/settings.ts';
 
 const tabId = { type: 'integer', description: 'Tab id from tabs_context.' } as const;
 
@@ -69,6 +70,17 @@ async function allowLanding(tabId: number, landing: Landing, context: ToolContex
     }
 }
 
+/** A tab the agent did not open holds the user's page: replacing it needs the site it is on approved. */
+async function allowReplacing(tab: WorkTab, context: ToolContext) {
+    if ((await createdTabIds()).includes(tab.id)) return;
+    if (isScriptable(tab.url)) {
+        await ensureSiteAllowed(tab, 'navigate', 'Navigate your tab', context);
+        return;
+    }
+    if (!(await loadSettings()).askBeforeActing) return;
+    if (!await context.confirm({ tool: 'navigate', summary: `Navigate your tab away from ${await tabLabel(tab)}?` })) throw new ToolError('The user did not allow navigating this tab');
+}
+
 async function closeTab(tabId: number) {
     await chrome.tabs.remove(tabId);
     await forgetTabs([tabId]);
@@ -105,7 +117,7 @@ export const tabsContext: Tool = {
 
 export const tabsCreate: Tool = {
     name: 'tabs_create',
-    description: 'Open a new tab in the session group and make it current. Tabs you open are yours to close with tabs_close when the task is done. If the page redirects to another site, the user is asked about that site and the tab is closed when they decline.',
+    description: 'Open a new tab in the session group and make it current. Tabs you open are yours to close with tabs_close when the task is done. You can have up to 3; a tab that one of yours opens (a ctrl-click, a link with a new-tab target, window.open) counts too and is closed when you are at the limit. If the page redirects to another site, the user is asked about that site and the tab is closed when they decline.',
     inputSchema: {
         type: 'object',
         properties: { url: { type: 'string', description: 'Address to open; https is assumed when the protocol is missing. Defaults to a blank tab.' } },
@@ -147,7 +159,7 @@ export const tabsClose: Tool = {
 
 export const navigate: Tool = {
     name: 'navigate',
-    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result. If the page redirects to another site, or back / forward lands on another site, the user is asked about that site and the tab moves back the way it came when they decline. A page that does not load in time is reported as an error.',
+    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result. If the page redirects to another site, or back / forward lands on another site, the user is asked about that site and the tab moves back the way it came when they decline. Navigating a tab you did not open replaces a page the user opened, so it also needs the site that tab is on approved. A page that does not load in time is reported as an error.',
     inputSchema: {
         type: 'object',
         properties: {
@@ -168,6 +180,7 @@ export const navigate: Tool = {
         const tab = existing === undefined ? await openSessionTab(url, context) : await workTab(existing, context);
         const before = existing === undefined ? undefined : tab.url;
         if (existing !== undefined) {
+            await allowReplacing(tab, context);
             const start = direction ? () => goThroughHistory(tab.id, direction) : () => chrome.tabs.update(tab.id, { url });
             await leaveAndLoad(tab, start, args.force === true, context);
         }

@@ -11,13 +11,13 @@ import { webFetch, webSearch } from '../tools/web.ts';
 import { PANEL_PORT, type BridgeStatus, type PanelToBackground } from '../shared/messages.ts';
 import { DEFAULT_SETTINGS, loadSettings, type Settings } from '../shared/settings.ts';
 import { Agent, toolEndEvent, type AgentEvent } from './agent.ts';
-import { addAttachments, attachmentNames, clearAttachments, onFileCreated } from './attachments.ts';
+import { addAttachments, clearAttachments, fileNames, onFileCreated } from './attachments.ts';
 import { BridgeClient } from './bridge.ts';
 import { chatStream, listModels } from './gateway.ts';
 import { addPanel, confirmInPanel, hasPanel, postToPanels, resolveConfirm } from './panel.ts';
-import { bridgeDecision } from './permissions.ts';
+import { confirmForBridge } from './permissions.ts';
 import { setPanelRunning, watchTabs } from './presence.ts';
-import { sessionTab } from './session.ts';
+import { sessionTab, watchOpenedTabs } from './session.ts';
 
 export const tools = new ToolRegistry().register(...TAB_TOOLS, computer, ...PAGE_TOOLS, formInput, uploadFile, createFile, askUser, useSkill, webSearch, webFetch);
 tools.register(browserBatch(tools));
@@ -42,13 +42,8 @@ async function askInPanel(request: AskRequest, signal?: AbortSignal) {
 
 const panelContext: ToolContext = { source: 'panel', confirm: confirmInPanel, ask: askInPanel };
 
-/** Coding agents get the panel's prompt when it is open; otherwise the bridge auto-approve setting decides. */
-async function confirmForBridge(request: ConfirmRequest) {
-    const decision = bridgeDecision(request, { panelOpen: hasPanel(), autoApprove: settings.bridgeAutoApprove });
-    if (decision === 'ask') return confirmInPanel(request);
-    if (decision === 'allow') return true;
-    if (request.sensitive) throw new ToolError(`${request.summary}: needs approval. Ask the user to open the Switchyard side panel in Chrome.`);
-    throw new ToolError(`${request.summary}: needs approval. Ask the user to open the Switchyard side panel in Chrome, or to allow agents to act without asking in the extension settings.`);
+function bridgeConfirm(request: ConfirmRequest) {
+    return confirmForBridge(request, { panelOpen: hasPanel(), autoApprove: settings.bridgeAutoApprove }, confirmInPanel);
 }
 
 const transcript: AgentEvent[] = [];
@@ -63,9 +58,10 @@ function record(event: AgentEvent) {
 }
 
 watchTabs();
+watchOpenedTabs();
 
 // Files the agent makes show up in the chat with a download button.
-onFileCreated(file => record({ type: 'file', ...file }));
+onFileCreated((file, source) => record({ type: 'file', ...file, source }));
 
 const bridge = new BridgeClient({
     version: chrome.runtime.getManifest().version,
@@ -74,7 +70,7 @@ const bridge = new BridgeClient({
         definitions: () => tools.definitions().filter(tool => tool.name !== askUser.name),
         call: (name, args, context) => tools.call(name, args, context),
     },
-    context: { source: 'bridge', confirm: confirmForBridge },
+    context: { source: 'bridge', confirm: bridgeConfirm },
     onStatus: (status: BridgeStatus) => postToPanels({ type: 'bridge', status }),
     onCallStart: (id, name, args) => record({ type: 'tool-start', id: `bridge-${id}`, name, args: JSON.stringify(args), source: 'bridge' }),
     onCallEnd: (id, result) => record(toolEndEvent(`bridge-${id}`, result)),
@@ -103,7 +99,7 @@ async function describeEnvironment() {
     return [
         `Current session tab: ${await tabLine(await sessionTab())}`,
         `User's active tab: ${await tabLine(active)}`,
-        `Attached files: ${attachmentNames().join(', ') || 'none'}`,
+        `Attached files: ${fileNames('panel').join(', ') || 'none'}`,
         `Date: ${new Date().toString()}`,
     ].join('\n');
 }

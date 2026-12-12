@@ -1,4 +1,4 @@
-import { addTab, fake, resetChrome } from './fake-chrome.ts';
+import { addTab, fake, pageNavigates, resetChrome } from './fake-chrome.ts';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
 import { pageText, snapshotPage, type Snapshot } from '../src/content/snapshot.ts';
@@ -119,9 +119,42 @@ describe('reading needs the site approved', () => {
     test('reading asks once per site and then reads the tab where it is now', async () => {
         approve = true;
         tab.url = 'https://redirected.example/inbox';
+        snapshot = { ...snapshot, url: tab.url };
+        text = { ...text, url: tab.url };
         expect(textOf(await registry.call('get_page_text', { tabId: tab.id }, asking))).toContain('Organic mango');
         expect(textOf(await registry.call('read_page', { tabId: tab.id }, asking))).toContain('Add to cart');
         expect(asked.map(request => request.origin)).toEqual(['https://redirected.example']);
         expect(asked[0]!.summary).toContain('Read');
+    });
+});
+
+describe('reading stays on the site that was approved', () => {
+    const reads = () => fake.injections.filter(injection => injection.func === snapshotPage || injection.func === pageText);
+
+    test.each(['read_page', 'find', 'get_page_text'])('%s reads nothing when the page moves to another site while the user approves', async (name) => {
+        fake.local.settings = { askBeforeActing: true };
+        const moving: ToolContext = { source: 'panel', confirm: async () => { pageNavigates(tab.id, 'https://mail.example/inbox'); return true; } };
+        const result = await registry.call(name, { tabId: tab.id, query: 'cart' }, moving);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain('https://shop.example');
+        expect(textOf(result)).not.toContain('Add to cart');
+        expect(reads()).toEqual([]);
+    });
+
+    test('reads nothing when the page moves between checking it and reading it', async () => {
+        fake.probed = (id) => pageNavigates(id, 'https://shop.example/next');
+        const result = await registry.call('get_page_text', { tabId: tab.id }, context);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).not.toContain('Organic mango');
+        expect(reads()).toEqual([]);
+    });
+
+    test.each(['read_page', 'find', 'get_page_text'])('%s drops a result the page reports from another site', async (name) => {
+        snapshot = { ...snapshot, url: 'https://mail.example/inbox' };
+        text = { ...text, url: 'https://mail.example/inbox' };
+        const result = await registry.call(name, { tabId: tab.id, query: 'cart' }, context);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).not.toContain('Add to cart');
+        expect(textOf(result)).not.toContain('Organic mango');
     });
 });

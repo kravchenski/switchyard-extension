@@ -24,6 +24,12 @@ function textOf(result: ToolResult) {
     return part.text;
 }
 
+function agentTab(partial: Parameters<typeof addTab>[0]) {
+    const tab = addTab(partial);
+    fake.session.session = { createdTabIds: [tab.id] };
+    return tab;
+}
+
 function body(result: ToolResult) {
     if (result.isError) throw new Error(textOf(result));
     return JSON.parse(textOf(result));
@@ -139,7 +145,7 @@ describe('a navigation that lands on another site', () => {
     });
 
     test('navigate stays on the site it was redirected to when the user agrees', async () => {
-        const tab = addTab({ url: 'https://start.example/' });
+        const tab = agentTab({ url: 'https://start.example/' });
         const result = body(await registry.call('navigate', { url: 'https://login.example/', tabId: tab.id }, context));
         expect(result.url).toBe('https://intranet.example/home');
         expect(asked.map(request => request.origin)).toEqual(['https://login.example', 'https://intranet.example']);
@@ -189,7 +195,7 @@ describe('a tab on a site that is not approved', () => {
     });
 
     test('navigate back within that site shows only its origin', async () => {
-        const tab = addTab({ url: 'https://bank.example/account?id=42', title: 'Account 42' });
+        const tab = agentTab({ url: 'https://bank.example/account?id=42', title: 'Account 42' });
         fake.history.set(tab.id, { back: ['https://bank.example/login?user=me'], forward: [] });
 
         const result = body(await registry.call('navigate', { url: 'back', tabId: tab.id }, context));
@@ -198,7 +204,7 @@ describe('a tab on a site that is not approved', () => {
     });
 
     test('the unsaved-changes prompt names that site by its origin only', async () => {
-        const tab = addTab({ url: 'https://bank.example/transfer?to=me', title: 'Transfer draft' });
+        const tab = agentTab({ url: 'https://bank.example/transfer?to=me', title: 'Transfer draft' });
         fake.beforeUnload.add(tab.id);
         answers = [false];
 
@@ -260,7 +266,7 @@ describe('moving through history', () => {
     });
 
     test('going back within a site or to an approved site asks nothing', async () => {
-        const tab = addTab({ url: 'https://bank.example/b' });
+        const tab = agentTab({ url: 'https://bank.example/b' });
         fake.history.set(tab.id, { back: ['https://shop.example/a', 'https://bank.example/a'], forward: [] });
 
         body(await registry.call('navigate', { url: 'back', tabId: tab.id }, context));
@@ -274,7 +280,7 @@ describe('moving through history', () => {
 test('a page that did not load in time is reported without asking about the page the tab is still on', async () => {
     fake.local.settings = { askBeforeActing: true };
     fake.session.approvedOrigins = ['https://news.example'];
-    const tab = addTab({ url: 'https://bank.example/account' });
+    const tab = agentTab({ url: 'https://bank.example/account' });
     fake.history.set(tab.id, { back: ['https://shop.example/'], forward: [] });
     fake.stalled.add('https://news.example/slow');
 
@@ -283,4 +289,46 @@ test('a page that did not load in time is reported without asking about the page
     expect(textOf(result)).toBe('https://news.example/slow did not load in time. The tab is still on its previous page.');
     expect(asked).toEqual([]);
     expect(fake.tabs.get(tab.id)!.url).toBe('https://bank.example/account');
+});
+
+describe('navigating a tab the agent did not open', () => {
+    beforeEach(() => {
+        fake.local.settings = { askBeforeActing: true };
+        fake.session.approvedOrigins = ['https://shop.example'];
+    });
+
+    test.each(['https://shop.example/', 'back'])('navigate %s asks about the site the tab is on and leaves it alone when declined', async (url) => {
+        const tab = addTab({ url: 'https://shop.example/cart' });
+        fake.history.set(tab.id, { back: ['https://shop.example/'], forward: [] });
+        tab.url = 'https://bank.example/account';
+        approve = false;
+        const result = await registry.call('navigate', { url, tabId: tab.id }, context);
+        expect(result.isError).toBe(true);
+        expect(asked.map(request => [request.tool, request.origin])).toEqual([['navigate', 'https://bank.example']]);
+        expect(asked[0]!.summary).toContain('Navigate your tab on https://bank.example');
+        expect(fake.tabs.get(tab.id)!.url).toBe('https://bank.example/account');
+    });
+
+    test('asks nothing more when the site the tab is on is approved', async () => {
+        const tab = addTab({ url: 'https://shop.example/cart' });
+        body(await registry.call('navigate', { url: 'https://shop.example/', tabId: tab.id }, context));
+        expect(asked).toEqual([]);
+    });
+
+    test('asks before replacing a page that is not a web page', async () => {
+        const tab = addTab({ url: 'chrome://newtab/' });
+        approve = false;
+        const result = await registry.call('navigate', { url: 'https://shop.example/', tabId: tab.id }, context);
+        expect(result.isError).toBe(true);
+        expect(asked).toHaveLength(1);
+        expect(fake.tabs.get(tab.id)!.url).toBe('chrome://newtab/');
+    });
+
+    test('a tab the agent opened needs no approval of the site it is on', async () => {
+        const opened = body(await registry.call('tabs_create', { url: 'https://shop.example/' }, context));
+        fake.tabs.get(opened.tabId)!.url = 'https://bank.example/account';
+        approve = false;
+        body(await registry.call('navigate', { url: 'https://shop.example/next', tabId: opened.tabId }, context));
+        expect(asked).toEqual([]);
+    });
 });

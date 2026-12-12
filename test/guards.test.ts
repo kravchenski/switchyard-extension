@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { bridgeDecision } from '../src/background/permissions.ts';
+import { bridgeDecision, confirmForBridge } from '../src/background/permissions.ts';
 import { isScriptable } from '../src/background/session.ts';
 import { navigationUrl } from '../src/tools/tabs.ts';
 
@@ -22,4 +22,12 @@ test('auto-approve never covers requests that need a person', () => {
     expect(bridgeDecision({ sensitive: true }, { panelOpen: false, autoApprove: true })).toBe('refuse');
     expect(bridgeDecision({ sensitive: true }, { panelOpen: true, autoApprove: true })).toBe('ask');
     expect(bridgeDecision({}, { panelOpen: false, autoApprove: false })).toBe('refuse');
+});
+
+test('a coding agent allowed by the auto-approve setting gets an automatic approval, not the user\'s', async () => {
+    const ask = async () => true;
+    expect(await confirmForBridge({ tool: 'computer', summary: 'Click' }, { panelOpen: false, autoApprove: true }, ask)).toBe('auto');
+    expect(await confirmForBridge({ tool: 'computer', summary: 'Click' }, { panelOpen: true, autoApprove: true }, ask)).toBe(true);
+    expect(confirmForBridge({ tool: 'computer', summary: 'Click' }, { panelOpen: false, autoApprove: false }, ask)).rejects.toThrow('needs approval');
+    expect(confirmForBridge({ tool: 'upload_file', summary: 'Upload', sensitive: true }, { panelOpen: false, autoApprove: true }, ask)).rejects.toThrow('open the Switchyard side panel');
 });

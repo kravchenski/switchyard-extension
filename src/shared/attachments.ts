@@ -1,9 +1,15 @@
+import type { ToolSource } from '../tools/registry.ts';
 /** A file the user attached in the side panel, kept as base64 so it can travel over extension messaging. */
 export interface Attachment {
     name: string;
     mimeType: string;
     size: number;
     data: string;
+}
+
+/** The line under a file card: who made the file. */
+export function createdByLabel(source: ToolSource) {
+    return source === 'bridge' ? 'Created by a coding agent' : 'Created by Switchyard';
 }
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
