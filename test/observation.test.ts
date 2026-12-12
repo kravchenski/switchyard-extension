@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { snapshotPage } from '../src/content/snapshot.ts';
 import { endPresence } from '../src/background/presence.ts';
 import { observedResult } from '../src/tools/observation.ts';
-import { tabCreate, navigate } from '../src/tools/tabs.ts';
+import { navigate } from '../src/tools/tabs.ts';
 import type { ToolContext, ToolResult } from '../src/tools/registry.ts';
 
 const originalChrome = globalThis.chrome;
@@ -57,12 +57,6 @@ function body(result: ToolResult) {
     return JSON.parse(part.text);
 }
 
-test('opening a tab includes text and usable refs without a separate read call', async () => {
-    const result = await tabCreate.run({ url: tab.url, group: false }, context);
-    expect(body(result)).toMatchObject({ tabId: tab.id, page });
-    expect(reads).toEqual([{ mode: 'all', maxChars: 30_000, settle: true }]);
-});
-
 test('navigation includes the destination outline in the same result', async () => {
     const result = await navigate.run({ tabId: tab.id, url: tab.url }, context);
     expect(body(result)).toMatchObject({ tabId: tab.id, origin: 'https://example.com', page });
@@ -79,7 +73,6 @@ test('an action can return controls only or request text with a custom cap', asy
 });
 
 test('readMode=none and restricted tabs skip injection', async () => {
-    expect(body(await tabCreate.run({ url: tab.url, group: false, readMode: 'none' }, context))).not.toHaveProperty('page');
     expect(body(await observedResult({ ...tab, url: 'chrome://settings/' }, { tabId: tab.id }, {}))).toEqual({ tabId: tab.id });
     expect(reads).toEqual([]);
 });

@@ -5,9 +5,12 @@ export const SESSION_GROUP_TITLE = 'Switchyard';
 const SESSION_GROUP_COLOR = 'green';
 const LOAD_TIMEOUT_MS = 20_000;
 
+export type WorkTab = chrome.tabs.Tab & { id: number };
+
 interface SessionState {
     groupId?: number;
     currentTabId?: number;
+    createdTabIds?: number[];
 }
 
 async function readState(): Promise<SessionState> {
@@ -33,17 +36,17 @@ async function existingTab(tabId: number | undefined) {
 }
 
 /** The tab a tool acts on: the explicit tabId, else the tab the agent last worked in, else the active tab. */
-export async function resolveTab(tabId?: number): Promise<chrome.tabs.Tab & { id: number }> {
+export async function resolveTab(tabId?: number): Promise<WorkTab> {
     if (tabId !== undefined) {
         const tab = await existingTab(tabId);
         if (!tab) throw new ToolError(`Tab ${tabId} does not exist`);
-        return tab as chrome.tabs.Tab & { id: number };
+        return tab as WorkTab;
     }
     const current = await existingTab((await readState()).currentTabId);
-    if (current) return current as chrome.tabs.Tab & { id: number };
+    if (current) return current as WorkTab;
     const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (active?.id === undefined) throw new ToolError('No active tab');
-    return active as chrome.tabs.Tab & { id: number };
+    return active as WorkTab;
 }
 
 /**
@@ -69,6 +72,43 @@ export async function sessionGroupId() {
     } catch {
         return undefined;
     }
+}
+
+export async function sessionTabs(): Promise<WorkTab[]> {
+    const groupId = await sessionGroupId();
+    if (groupId === undefined) return [];
+    return await chrome.tabs.query({ groupId }) as WorkTab[];
+}
+
+/** The session tab tools default to: the current tab when it is in the group, else the group's first tab. */
+export async function sessionTab() {
+    const tabs = await sessionTabs();
+    const { currentTabId } = await readState();
+    return tabs.find(tab => tab.id === currentTabId) ?? tabs[0];
+}
+
+/** Opens a tab in the session group, makes it current and remembers that the agent owns it. */
+export async function openSessionTab(url: string | undefined, context: Pick<ToolContext, 'source'>) {
+    const groupId = await sessionGroupId();
+    const windowId = groupId === undefined ? undefined : (await chrome.tabGroups.get(groupId)).windowId;
+    const tab = await chrome.tabs.create({ url, active: true, windowId });
+    if (tab.id === undefined) throw new ToolError('Tab was not created');
+    await addToSessionGroup([tab.id]);
+    const { createdTabIds = [] } = await readState();
+    await writeState({ currentTabId: tab.id, createdTabIds: [...createdTabIds, tab.id] });
+    if (url) await waitForLoad(tab.id);
+    const opened = await chrome.tabs.get(tab.id) as WorkTab;
+    await markActive(opened, context.source);
+    return opened;
+}
+
+export async function createdTabIds() {
+    return (await readState()).createdTabIds ?? [];
+}
+
+export async function forgetTabs(tabIds: number[]) {
+    const remaining = (await createdTabIds()).filter(id => !tabIds.includes(id));
+    await writeState({ createdTabIds: remaining });
 }
 
 /** Puts tabs into the session's "Switchyard" group, creating the group on first use. */
