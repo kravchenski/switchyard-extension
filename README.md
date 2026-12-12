@@ -24,17 +24,15 @@ Filling in a job application from a CV. [Watch as MP4](docs/images/demo.mp4)
 flowchart LR
   P["Side panel chat"] -->|"/v1/chat/completions<br/>with browser tools"| S(("switchyard<br/>localhost:3260"))
   A["Claude Code · Codex · OpenCode"] -->|"MCP · /mcp"| S
-  S <-->|"WebSocket · /browser/ws"| E["Extension<br/>tabs · groups · pages · input"]
+  S <-->|"WebSocket · /browser/ws"| E["Extension<br/>tabs · pages · input"]
   E --> T["Your Chrome tabs"]
 ```
 
-The panel sends your message to Switchyard with a set of browser tools, runs the tool calls the model returns and repeats until the model answers. Pages are read as an outline with element refs; clicks and typing go through `chrome.debugger` as real input events. Any model Switchyard lists can drive it, including `agent` and `auto`.
+The panel sends your message to Switchyard with a set of browser tools, runs the tool calls the model returns and repeats until the model answers. The tools follow the same contract as Claude in Chrome: `tabs_context`, `navigate`, `computer`, `read_page`, `find`, `form_input`, `get_page_text` and `browser_batch`. Pages are read as an outline with element refs; clicks and typing go through `chrome.debugger` as real input events. Any model Switchyard lists can drive it, including `agent` and `auto`.
 
 The same tools reach coding agents: the extension keeps a WebSocket to Switchyard, and Switchyard serves the tools over MCP.
 
-Opening or navigating a tab returns its page text and element refs in the same call. Clicking and pressing keys return updated controls; scrolling returns updated text and refs. Agents can use these results directly instead of making a separate read after each action. Set `readMode` to `all`, `interactive`, or `none` to choose what an action reads, and `maxChars` to limit the outline.
-
-While the agent works, its tab joins a green Switchyard tab group, and the page shows a frame, a status bar with Stop and the cursor moving to each click.
+Each conversation starts with `tabs_context` and works in its own tabs inside a green Switchyard tab group; the agent closes the tabs it opened when it is done. The page it works on shows a frame, a status bar with Stop and the cursor moving to each click.
 
 ## Install
 
@@ -55,7 +53,7 @@ The manifest `key` pins the extension id to `dammhajbcgfiiaokdhfchhncfaknaemj`, 
 
 ## Side panel
 
-Ask in plain words: "group my GitHub tabs into a blue group called Code", "summarize this page", "fill in this form with my CV". Answers render as Markdown, and each tool call is a row you can expand.
+Ask in plain words: "compare the price of this lamp on three shops", "summarize this page", "fill in this form with my CV". Answers render as Markdown, and each tool call is a row you can expand.
 
 Files can be attached with the paperclip, pasted, or dropped on the panel, up to 5 files of 10 MB each. Text files and images go to the model with your message. Other files, such as a PDF, are only named to the model; `upload_file` can put them into a file field on the page. The agent can also write files with `create_file` (a cover letter, a CSV); they show up in the chat with a Download button and are kept only for the conversation.
 
@@ -85,7 +83,7 @@ bun run setup:agents -- --browser-tools
 
 Calls from agents show up in the side panel chat marked as coming from a coding agent, and the page shows *"A coding agent is using this tab through Switchyard"*. `ask_user` is not offered over MCP; agents ask you in their own chat.
 
-`upload_file` accepts `filePath` for an existing file on the computer running Chrome, so a coding agent can upload a local PDF without a file dialog or sending its contents through the model. Use a ref for the file input or its upload button, for example `{"tabId": 123, "ref": "ref_21", "filePath": "/tmp/cv.pdf"}`. For attachments or files made by `create_file`, keep using `file` with the file name. Uploads return updated page text and refs; `readMode=none` skips this read.
+`upload_file` accepts `filePath` for an existing file on the computer running Chrome, so a coding agent can upload a local PDF without a file dialog or sending its contents through the model. Use a ref for the file input or its upload button, for example `{"tabId": 123, "ref": "ref_21", "filePath": "/tmp/cv.pdf"}`. For attachments or files made by `create_file`, keep using `file` with the file name.
 
 After rebuilding, reload the extension at `chrome://extensions` so it reconnects with its current tool list. Reconnect your MCP client if it still shows the old definitions.
 
@@ -93,34 +91,27 @@ After rebuilding, reload the extension at `chrome://extensions` so it reconnects
 
 | Group | Tool | What it does |
 | --- | --- | --- |
-| Tabs | `tabs_list` | List tabs (`all`, `window` or `session`) |
-| | `tab_create` | Open a tab in the Switchyard group |
-| | `tab_close` | Close tabs; asks first for tabs outside the Switchyard group |
-| | `tab_activate` | Switch to a tab |
-| | `navigate` | Open a URL, or go back, forward or reload |
-| Groups | `group_list` | List tab groups |
-| | `group_create` | Group tabs with a title and color |
-| | `group_update` | Rename, recolor or collapse a group |
-| | `tab_move_to_group` | Add tabs to a group |
-| | `ungroup` | Remove tabs from their group |
-| Page | `read_page` | Page outline with element refs (`ref_12`) for click and type |
-| | `find` | Find visible elements by label, text or placeholder |
-| | `get_page_text` | Visible text of the page |
-| | `screenshot` | Capture the visible tab, sized to CSS pixels |
-| Input | `click` | Click a ref or a viewport point |
-| | `type` | Type into a ref or the focused element |
-| | `key` | Press keys and shortcuts, e.g. `Control+a Delete` |
-| | `scroll` | Scroll the page or the area under a ref |
-| | `hover` | Move the mouse over a ref or point |
-| | `wait` | Wait a number of milliseconds |
+| Tabs | `tabs_context` | List the session group's tabs and the current one; `createIfEmpty` starts the group with a blank tab |
+| | `tabs_create` | Open a tab in the session group and make it current |
+| | `tabs_close` | Close tabs by `tabIds` or `tabId`; asks first for tabs the agent did not open |
+| | `navigate` | Load a url (https assumed), or `back` / `forward`; without `tabId` uses the session tab and lists the session; `force` leaves a page that asks to confirm leaving |
+| Page | `read_page` | Accessibility-style outline with refs (`ref_12`); `filter`, `depth`, `ref_id`, `max_chars` |
+| | `find` | Find elements from a plain description ("search bar", "add to cart button"), up to 20 refs, best first |
+| | `get_page_text` | Plain text of the page, up to `max_chars` |
+| | `form_input` | Set a text field, select, checkbox, radio or contenteditable by ref |
+| Input | `computer` | `left_click`, `right_click`, `double_click`, `triple_click`, `type`, `key`, `scroll`, `scroll_to`, `hover`, `left_click_drag`, `screenshot`, `zoom`, `wait` |
+| | `browser_batch` | Run several of these calls in order in one step; stops at the first error |
 | Files | `create_file` | Make a file you can download and `upload_file` can use |
 | | `upload_file` | Upload a local `filePath` or an attached `file` without a file dialog |
 | Chat | `ask_user` | Ask you a question with options (side panel only) |
 | | `use_skill` | Load a skill's instructions before a task it covers |
 
+`computer` takes `coordinate` in the pixels of the latest screenshot (the screenshot result reports the viewport and image size), or a `ref` from `read_page` / `find`. `find` scores elements by name, role, label, placeholder, ARIA attributes, visible and nearby text, with synonyms for common purposes; when several match about equally it asks the Switchyard model to rank them and keeps its own order if that takes longer than 2 seconds.
+
 ## Safety
 
-- `click`, `type`, `key`, attached-file uploads, and opening a site with `navigate` or `tab_create` ask once per site per browser session. This can be turned off in Settings.
+- Clicks, typing, keys and drags with `computer`, `form_input`, attached-file uploads, and opening a site with `navigate` or `tabs_create` ask once per site per browser session. This can be turned off in Settings.
+- Closing a tab the agent did not open asks first. Page zoom shortcuts are refused, and leaving a page with unsaved changes needs `force`.
 - Uploading a local `filePath` asks every time and shows the full path and the site. That prompt cannot be turned off, and coding agents need the side panel open for it even when "Act on new sites without asking" is on.
 - The agent opens and acts only on `http` and `https` pages: never `file://`, `chrome://` or extension pages, including Switchyard's own settings.
 - Coding agents get the same prompt in the side panel when it is open. When it is closed, their call fails with a message for the agent, unless "Act on new sites without asking" is on.
