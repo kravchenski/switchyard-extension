@@ -93,6 +93,19 @@ test('a stale ref is an error and sends no input', async () => {
     expect(mouseEvents()).toEqual([]);
 });
 
+test('a stale ref shows no outline of a page on a site that is not approved', async () => {
+    fake.local.settings = { askBeforeActing: true };
+    fake.script = (func, args) => func === snapshotPage
+        ? { title: 'Account balance', url: 'https://bank.example/account', text: '[ref_1] button "Transfer"' }
+        : func === locateRef && args[0] === 'ref_5' ? { x: 100, y: 200, tag: 'button', editable: false, offscreen: false } : null;
+    const result = await registry.call('computer', { tabId: tab.id, action: 'left_click', ref: 'ref_9' }, context);
+    const text = JSON.stringify(result);
+    expect(result.isError).toBe(true);
+    expect(text).not.toContain('Account balance');
+    expect(text).not.toContain('bank.example');
+    expect(text).not.toContain('Transfer');
+});
+
 test('right, double and triple clicks use the right button and click counts', async () => {
     await run({ action: 'right_click', coordinate: [1, 1] });
     await run({ action: 'double_click', coordinate: [1, 1] });

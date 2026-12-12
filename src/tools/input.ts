@@ -3,6 +3,7 @@ import { cdp } from '../background/debugger.ts';
 import { runInTab } from '../background/scripting.ts';
 import { pointAt } from '../background/presence.ts';
 import { waitForLoad, type WorkTab } from '../background/session.ts';
+import { isApproved } from '../background/permissions.ts';
 import type { KeyPress } from './keys.ts';
 import { ToolError } from './registry.ts';
 
@@ -17,6 +18,7 @@ const DRAG_STEPS = 8;
 async function freshRefs(tab: WorkTab) {
     try {
         const snapshot = await runInTab(tab, snapshotPage, { mode: 'interactive', maxChars: 4000 });
+        if (!(await isApproved(snapshot.url))) return '';
         return `\nCurrent page is "${snapshot.title}" (${snapshot.url}). Fresh refs:\n${snapshot.text}`;
     } catch {
         return '';

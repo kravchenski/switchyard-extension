@@ -49,7 +49,7 @@ export async function ensureOriginAllowed(origin: string, tool: string, question
     await chrome.storage.session.set({ [STORAGE_KEY]: [...approved, origin] });
 }
 
-async function isApproved(url: string | undefined) {
+export async function isApproved(url: string | undefined) {
     if (!(await loadSettings()).askBeforeActing) return true;
     const origin = isScriptable(url) ? originOf(url) : undefined;
     return !!origin && (await approvedOrigins()).includes(origin);
