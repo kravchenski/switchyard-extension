@@ -97,7 +97,7 @@ describe('web_fetch', () => {
     });
 
     test('reads public addresses that only look close to private ranges', async () => {
-        const urls = ['http://172.32.0.1/', 'http://100.128.0.1/', 'http://192.169.0.1/', 'http://[2001:db8::1]/', 'http://localhost.example/'];
+        const urls = ['http://172.32.0.1/', 'http://100.128.0.1/', 'http://192.169.0.1/', 'http://[2606:4700::1111]/', 'http://localhost.example/'];
         fake.pages = Object.fromEntries(urls.map(url => [url, article('Public')]));
 
         expect(errors(await fetchPages(urls))).toEqual(Array(urls.length).fill(undefined));
