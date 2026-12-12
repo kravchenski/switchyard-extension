@@ -21,12 +21,16 @@ const SCENES: Shot[] = [
     { page: 'options', scene: 'empty', width: 900, height: 1200 },
 ];
 
+const PAGE_SHOT = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="#f4f4f4"/><rect width="640" height="44" fill="#1f3a5f"/><rect x="40" y="80" width="560" height="260" rx="8" fill="#fff"/><rect x="64" y="108" width="220" height="18" fill="#333"/><rect x="64" y="148" width="240" height="34" rx="4" fill="#eee"/><rect x="336" y="148" width="240" height="34" rx="4" fill="#eee"/><rect x="64" y="280" width="140" height="36" rx="4" fill="#1f3a5f"/><rect x="0" y="352" width="640" height="48" fill="#222"/></svg>')}`;
+
 const CHAT_EVENTS = [
     { type: 'user', text: 'Find the cheapest flight from Warsaw to Lisbon next Friday and put it in a table.', files: ['brief.pdf'] },
     { type: 'tool-start', id: 't0', name: 'tabs_context', args: '{"createIfEmpty":true}' },
     { type: 'tool-end', id: 't0', text: '{"currentTabId":812,"tabs":[{"tabId":812,"title":"New Tab","url":"chrome://newtab/","active":true}]}', images: [], isError: false },
     { type: 'tool-start', id: 't1', name: 'navigate', args: '{"url":"https://www.example.com/flights","tabId":812}' },
     { type: 'tool-end', id: 't1', text: '{"tabId":812,"url":"https://www.example.com/flights","title":"Flights"}', images: [], isError: false },
+    { type: 'tool-start', id: 't5', name: 'computer', args: '{"tabId":812,"action":"screenshot"}' },
+    { type: 'tool-end', id: 't5', text: 'Screenshot of tab 812', images: [PAGE_SHOT], isError: false },
     { type: 'tool-start', id: 't3', name: 'find', args: '{"tabId":812,"query":"departure date field"}' },
     { type: 'tool-end', id: 't3', text: '[ref_12] textbox "Departure date"', images: [], isError: false },
     { type: 'tool-start', id: 't2', name: 'computer', args: '{"tabId":812,"action":"left_click","ref":"ref_12","action_summary":"Open the date picker"}' },
