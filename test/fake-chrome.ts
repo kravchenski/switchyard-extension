@@ -19,6 +19,27 @@ interface FakeGroup {
     color?: string;
 }
 
+/** A frame inside the page; owner is the backend node id of its element in the top DOM, absent when that element is out of reach. */
+export interface FakeFrame {
+    id: string;
+    parentId?: string;
+    url: string;
+    owner?: number;
+    quad?: number[] | null;
+    closedShadow?: boolean;
+    unlisted?: boolean;
+}
+
+interface FakeDomNode {
+    nodeType: number;
+    nodeName: string;
+    backendNodeId: number;
+    frameId?: string;
+    children?: FakeDomNode[];
+    shadowRoots?: FakeDomNode[];
+    contentDocument?: FakeDomNode;
+}
+
 type Listener = (...args: never[]) => unknown;
 type ScriptHandler = (func: unknown, args: unknown[], tabId: number) => unknown;
 type CommandHandler = (method: string, params: Record<string, unknown> | undefined, tabId: number) => unknown;
@@ -50,6 +71,8 @@ export const fake = {
     injections: [] as { func: unknown; args: unknown[]; tabId: number }[],
     script: (() => undefined) as ScriptHandler,
     probed: (() => {}) as (tabId: number) => void,
+    frames: [] as FakeFrame[],
+    focus: 3 as number | null | 'unknown',
     command: (() => ({})) as CommandHandler,
     beforeUnload: new Set<number>(),
     history: new Map<number, { back: string[]; forward: string[] }>(),
@@ -76,6 +99,8 @@ export function resetChrome() {
     fake.redirects.clear();
     fake.stalled.clear();
     fake.probed = () => {};
+    fake.frames = [];
+    fake.focus = 3;
     fake.nextTabId = 100;
     fake.nextGroupId = 1;
     fake.nextDocumentId = 1;
@@ -135,6 +160,44 @@ function navigateTab(tab: FakeTab, url: string) {
 }
 
 const pendingDialogs = new Map<number, () => void>();
+
+function frameTree(id: string, url: string): unknown {
+    const childFrames = fake.frames.filter(frame => (frame.parentId ?? 'main') === id && !frame.unlisted).map(frame => frameTree(frame.id, frame.url));
+    return { frame: { id, url, ...id === 'main' ? {} : { parentId: fake.frames.find(frame => frame.id === id)?.parentId ?? 'main' } }, childFrames };
+}
+
+function ownerNodes(parentId: string): FakeDomNode[] {
+    return fake.frames.filter(frame => (frame.parentId ?? 'main') === parentId && frame.owner !== undefined).map((frame) => {
+        const owner = frame.owner!;
+        const element: FakeDomNode = {
+            nodeType: 1, nodeName: 'IFRAME', backendNodeId: owner, frameId: frame.id,
+            contentDocument: { nodeType: 9, nodeName: '#document', backendNodeId: owner + 10_000, children: ownerNodes(frame.id) },
+        };
+        if (!frame.closedShadow) return element;
+        return { nodeType: 1, nodeName: 'DIV', backendNodeId: owner + 20_000, shadowRoots: [{ nodeType: 11, nodeName: '#document-fragment', backendNodeId: owner + 30_000, children: [element] }] };
+    });
+}
+
+function pageCommand(method: string, params: Record<string, unknown> | undefined, tab: FakeTab): { answer: unknown } | undefined {
+    if (method === 'Page.getFrameTree') return { answer: { frameTree: frameTree('main', tab.url) } };
+    if (method === 'DOM.getDocument' && params?.pierce) {
+        const body = { nodeType: 1, nodeName: 'BODY', backendNodeId: 3, children: ownerNodes('main') };
+        return { answer: { root: { nodeType: 9, nodeName: '#document', backendNodeId: 1, children: [{ nodeType: 1, nodeName: 'HTML', backendNodeId: 2, children: [body] }] } } };
+    }
+    if (method === 'DOM.getBoxModel') {
+        const frame = fake.frames.find(candidate => candidate.owner === params?.backendNodeId);
+        if (!frame || frame.quad === null) throw new Error('Could not compute box model.');
+        return { answer: { model: { border: frame.quad ?? [0, 0, 0, 0, 0, 0, 0, 0] } } };
+    }
+    if (method === 'Page.createIsolatedWorld') return { answer: { executionContextId: 1 } };
+    if (method === 'Runtime.evaluate') {
+        if (fake.focus === 'unknown') throw new Error('Cannot find context with specified id');
+        return { answer: { result: fake.focus === null ? { type: 'object', subtype: 'null' } : { type: 'object', objectId: `node-${fake.focus}` } } };
+    }
+    if (method === 'DOM.describeNode') return { answer: { node: { backendNodeId: Number(String(params?.objectId).slice(5)) } } };
+    if (method === 'Runtime.releaseObject') return { answer: {} };
+    return undefined;
+}
 
 const chromeFake = {
     runtime: { id: 'test', getManifest: () => ({ version: '0.0.0' }) },
@@ -244,7 +307,8 @@ const chromeFake = {
                 }
                 return {};
             }
-            return fake.command(method, params, target.tabId);
+            const page = pageCommand(method, params, tabOrThrow(target.tabId));
+            return page ? page.answer : fake.command(method, params, target.tabId);
         },
     },
 };

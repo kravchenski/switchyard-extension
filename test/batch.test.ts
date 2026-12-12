@@ -1,7 +1,6 @@
 import { addTab, commandsOf, fake, resetChrome } from './fake-chrome.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
-import { embeddedFrames } from '../src/content/frames.ts';
 import { locateRef, pageText } from '../src/content/snapshot.ts';
 import { askUser } from '../src/tools/ask.ts';
 import { browserBatch } from '../src/tools/batch.ts';
@@ -22,7 +21,6 @@ beforeEach(() => {
     fake.script = (func, args) => {
         if (func === locateRef) return args[0] === 'ref_1' ? { x: 10, y: 20, tag: 'input', editable: true, offscreen: false } : null;
         if (func === pageText) return { url: tab.url, title: tab.title, text: 'Results for mango', totalChars: 17 };
-        if (func === embeddedFrames) return [];
         return undefined;
     };
 });

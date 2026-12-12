@@ -1,4 +1,4 @@
-import { hideOverlay, moveCursor, setOverlayVisible, showOverlay } from '../content/overlay.ts';
+import { hideOverlay, moveCursor, overlayBoxes, showOverlay } from '../content/overlay.ts';
 import type { ToolContext } from '../tools/registry.ts';
 import { isScriptable } from './session.ts';
 
@@ -53,14 +53,14 @@ export async function pointAt(tab: Tab, point: { x: number; y: number }, press: 
     await inject(tab.id, moveCursor, point.x, point.y, press);
 }
 
-/** Runs a capture with the overlay hidden. */
-export async function withoutOverlay<T>(tab: Tab, capture: () => Promise<T>) {
-    if (tab.id !== shownTabId) return capture();
-    await inject(tab.id, setOverlayVisible, false);
+/** Where the overlay draws in the tab, so a screenshot can paint over it instead of hiding it from the page. */
+export async function overlayAreas(tab: Tab) {
+    if (tab.id !== shownTabId) return [];
     try {
-        return await capture();
-    } finally {
-        await inject(tab.id, setOverlayVisible, true);
+        const [injection] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: overlayBoxes });
+        return injection?.result ?? [];
+    } catch {
+        return [];
     }
 }
 

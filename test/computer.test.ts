@@ -1,8 +1,8 @@
-import { addTab, commandsOf, fake, pageNavigates, pageOpensTab, resetChrome } from './fake-chrome.ts';
+import { addTab, commandsOf, fake, pageNavigates, pageOpensTab, resetChrome, type FakeFrame } from './fake-chrome.ts';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
 import { MAX_AGENT_TABS, watchOpenedTabs } from '../src/background/session.ts';
-import { embeddedFrames, type FrameBox, type FrameQuery } from '../src/content/frames.ts';
+import { moveCursor, overlayBoxes } from '../src/content/overlay.ts';
 import { locateRef, snapshotPage } from '../src/content/snapshot.ts';
 import { computer } from '../src/tools/computer.ts';
 import { ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
@@ -56,7 +56,7 @@ beforeEach(() => {
     tab = addTab({ url: 'https://shop.example/', active: true });
     fake.script = (func, args) => func === locateRef
         ? (args[0] === 'ref_5' ? { x: 100, y: 200, tag: 'button', editable: false, offscreen: false } : null)
-        : func === embeddedFrames ? [] : undefined;
+        : undefined;
     fake.command = (method) => {
         if (method === 'Page.getLayoutMetrics') return { cssLayoutViewport: { clientWidth: viewport.width, clientHeight: viewport.height } };
         if (method === 'Page.captureScreenshot') return { data: btoa('png') };
@@ -326,22 +326,18 @@ describe('input stays on the site that was approved', () => {
 });
 
 describe('embedded frames from other sites', () => {
-    let frames: FrameBox[];
-    let focused: FrameBox[];
-    const payFrame: FrameBox = { tag: 'iframe', origin: 'https://pay.example', x: 0, y: 100, width: 400, height: 300 };
+    const box = (x: number, y: number, width: number, height: number) => [x, y, x + width, y, x + width, y + height, x, y + height];
+    const payFrame: FakeFrame = { id: 'pay', url: 'https://bank.example/transfer', owner: 10, quad: box(0, 100, 400, 300) };
+    let overlay: { x: number; y: number; width: number; height: number }[];
 
     beforeEach(() => {
         fake.local.settings = { askBeforeActing: true };
-        fake.session.approvedOrigins = ['https://shop.example'];
-        frames = [];
-        focused = [];
+        fake.session.approvedOrigins = ['https://shop.example', 'https://maps.example'];
+        overlay = [];
         fake.script = (func, args) => {
             if (func === locateRef) return args[0] === 'ref_5' ? { x: 100, y: 200, tag: 'button', editable: false, offscreen: false } : null;
-            if (func !== embeddedFrames) return undefined;
-            const query = args[0] as FrameQuery;
-            if (query.kind === 'focus') return focused;
-            if (query.kind === 'visible') return frames;
-            return frames.filter(frame => query.x >= frame.x && query.x < frame.x + frame.width && query.y >= frame.y && query.y < frame.y + frame.height);
+            if (func === overlayBoxes) return overlay;
+            return undefined;
         };
     });
 
@@ -352,52 +348,111 @@ describe('embedded frames from other sites', () => {
         { action: 'left_click', ref: 'ref_5' },
         { action: 'hover', coordinate: [40, 160] },
         { action: 'scroll', scroll_direction: 'down', coordinate: [40, 160] },
-        { action: 'left_click_drag', start_coordinate: [500, 500], coordinate: [40, 160] },
-    ])('$action into a frame from a site that is not approved is refused and names that site', async (args) => {
-        frames = [payFrame];
+        { action: 'left_click_drag', start_coordinate: [40, 160], coordinate: [500, 500] },
+    ])('$action into a frame Chrome reports on a site that is not approved is refused and names that site', async (args) => {
+        fake.frames = [payFrame];
         const result = await registry.call('computer', { tabId: tab.id, ...args }, context);
         expect(result.isError).toBe(true);
-        expect(textOf(result)).toContain('https://pay.example');
+        expect(textOf(result)).toContain('https://bank.example');
         expect(inputs()).toEqual([]);
     });
 
-    test('a frame whose site cannot be told is refused', async () => {
-        frames = [{ ...payFrame, origin: null }];
+    test('a frame inside a closed shadow root is found too', async () => {
+        fake.frames = [{ ...payFrame, closedShadow: true }];
         const result = await registry.call('computer', { tabId: tab.id, action: 'left_click', coordinate: [40, 160] }, context);
         expect(result.isError).toBe(true);
         expect(inputs()).toEqual([]);
     });
 
-    test('a click into a frame from an approved site goes through', async () => {
-        fake.session.approvedOrigins = ['https://shop.example', 'https://pay.example'];
-        frames = [payFrame];
+    test('a frame on a site that is not approved and cannot be placed blocks input anywhere', async () => {
+        fake.frames = [{ id: 'lost', url: 'https://bank.example/' }];
+        const result = await registry.call('computer', { tabId: tab.id, action: 'left_click', coordinate: [900, 50] }, context);
+        expect(result.isError).toBe(true);
+        expect(inputs()).toEqual([]);
+    });
+
+    test('a click into a frame on an approved site goes through', async () => {
+        fake.frames = [{ ...payFrame, url: 'https://maps.example/embed' }];
         await run({ action: 'left_click', coordinate: [40, 160] });
         expect(mouseEvents().map(event => event.type)).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased']);
+    });
+
+    test('a frame that slides under the point while the cursor moves there stops the click', async () => {
+        fake.script = (func) => {
+            if (func === moveCursor) fake.frames = [payFrame];
+            return undefined;
+        };
+        const result = await registry.call('computer', { tabId: tab.id, action: 'left_click', coordinate: [40, 160] }, context);
+        expect(result.isError).toBe(true);
+        expect(inputs()).toEqual([]);
+    });
+
+    test('a drag stops before a step that would enter a frame that appears during the drag, and lets go outside it', async () => {
+        fake.command = (method, params) => {
+            if (method === 'Input.dispatchMouseEvent' && params?.type === 'mousePressed') fake.frames = [{ ...payFrame, quad: box(150, 0, 100, 50) }];
+            return {};
+        };
+        const result = await registry.call('computer', { tabId: tab.id, action: 'left_click_drag', start_coordinate: [10, 10], coordinate: [390, 10] }, context);
+        expect(result.isError).toBe(true);
+        const events = mouseEvents();
+        expect(events.filter(event => (event.x as number) >= 150 && (event.x as number) <= 250)).toEqual([]);
+        expect(events.at(-1)).toMatchObject({ type: 'mouseReleased' });
+        expect(events.at(-1)!.x as number).toBeLessThan(150);
     });
 
     test.each([
         { action: 'type', text: 'hello' },
         { action: 'key', text: 'Enter' },
-    ])('$action while the focus is in a frame from a site that is not approved is refused', async (args) => {
-        focused = [payFrame];
+    ])('$action while the focus is in a frame on a site that is not approved is refused', async (args) => {
+        fake.frames = [payFrame];
+        fake.focus = 10;
         const result = await registry.call('computer', { tabId: tab.id, ...args }, context);
         expect(result.isError).toBe(true);
-        expect(textOf(result)).toContain('https://pay.example');
+        expect(textOf(result)).toContain('https://bank.example');
         expect(inputs()).toEqual([]);
     });
 
-    test('a screenshot blanks frames from sites that are not approved and says so', async () => {
-        fake.session.approvedOrigins = ['https://shop.example', 'https://maps.example'];
-        frames = [payFrame, { tag: 'iframe', origin: 'https://maps.example', x: 500, y: 0, width: 100, height: 100 }];
-        const result = await run({ action: 'screenshot' });
-        expect(fills).toEqual([[0, 100, 400, 300]]);
-        expect(textOf(result)).toContain('https://pay.example');
-        expect(textOf(result)).not.toContain('maps.example');
+    test('typing is refused when the focus is behind a closed shadow root that holds such a frame', async () => {
+        fake.frames = [{ ...payFrame, closedShadow: true }];
+        fake.focus = 20_010;
+        expect((await registry.call('computer', { tabId: tab.id, action: 'type', text: 'hello' }, context)).isError).toBe(true);
+        expect(inputs()).toEqual([]);
     });
 
-    test('blanked rectangles follow the screenshot scale', async () => {
+    test('typing is refused when Switchyard cannot tell where the focus is', async () => {
+        fake.frames = [payFrame];
+        fake.focus = 'unknown';
+        expect((await registry.call('computer', { tabId: tab.id, action: 'type', text: 'hello' }, context)).isError).toBe(true);
+        expect(inputs()).toEqual([]);
+    });
+
+    test('typing into the page itself goes through while such a frame is elsewhere', async () => {
+        fake.frames = [payFrame];
+        await run({ action: 'type', text: 'hello' });
+        expect(commandsOf('Input.insertText')).toEqual([{ text: 'hello' }]);
+    });
+
+    test('a screenshot paints over frames on sites that are not approved and over the overlay, without hiding the overlay', async () => {
+        fake.frames = [payFrame, { id: 'map', url: 'https://maps.example/embed', owner: 11, quad: box(500, 0, 100, 100) }];
+        overlay = [{ x: 600, y: 700, width: 200, height: 40 }];
+        const result = await run({ action: 'screenshot' });
+        expect(fills).toContainEqual([0, 100, 400, 300]);
+        expect(fills).toContainEqual([600, 700, 200, 40]);
+        expect(fills).not.toContainEqual([500, 0, 100, 100]);
+        expect(textOf(result)).toContain('https://bank.example');
+        expect(textOf(result)).not.toContain('maps.example');
+        expect(new Set(fake.injections.map(injection => (injection.func as { name: string }).name))).toEqual(new Set(['showOverlay', 'overlayBoxes']));
+    });
+
+    test('a screenshot is painted over entirely when such a frame cannot be placed', async () => {
+        fake.frames = [{ id: 'lost', url: 'https://bank.example/' }];
+        await run({ action: 'screenshot' });
+        expect(fills).toContainEqual([0, 0, 1280, 800]);
+    });
+
+    test('painted rectangles follow the screenshot scale', async () => {
         viewport = { width: 3136, height: 1600 };
-        frames = [payFrame];
+        fake.frames = [payFrame];
         await run({ action: 'screenshot' });
         expect(fills).toEqual([[0, 50, 200, 150]]);
     });
