@@ -4,6 +4,20 @@ export const MAX_BODY_BYTES = 5 * 1024 * 1024;
 export const STOPPED = 'Stopped by the user';
 export const HTML_ACCEPT = 'text/html,application/xhtml+xml;q=0.9,text/plain;q=0.8,*/*;q=0.5';
 
+export type PublicRequestInit = RequestInit & { targetAddressSpace?: 'public' };
+export const PUBLIC_ONLY: PublicRequestInit = { targetAddressSpace: 'public' };
+
+type RequestMaker = new (url: string, init: PublicRequestInit) => object;
+
+export function checksAddressSpace(RequestType: RequestMaker) {
+    try {
+        const request = new RequestType('https://example.com/', PUBLIC_ONLY);
+        return 'targetAddressSpace' in request && request.targetAddressSpace === 'public';
+    } catch {
+        return false;
+    }
+}
+
 function abortable<T>(promise: Promise<T>, signal: AbortSignal) {
     let abort: () => void = () => undefined;
     const aborted = new Promise<never>((_, reject) => {
@@ -71,13 +85,19 @@ function privateName(host: string) {
     return PRIVATE_SUFFIXES.some(suffix => name === suffix || name.endsWith(`.${suffix}`));
 }
 
-function privateIpv4([a, b]: number[]) {
-    if (a === undefined || b === undefined) return false;
-    return a === 0 || a === 10 || a === 127
-        || (a === 169 && b === 254)
-        || (a === 172 && b >= 16 && b <= 31)
-        || (a === 192 && b === 168)
-        || (a === 100 && b >= 64 && b <= 127);
+const SPECIAL_IPV4: [number, number, number, number, number][] = [
+    [0, 0, 0, 0, 8], [10, 0, 0, 0, 8], [100, 64, 0, 0, 10], [127, 0, 0, 0, 8], [169, 254, 0, 0, 16], [172, 16, 0, 0, 12],
+    [192, 0, 0, 0, 24], [192, 0, 2, 0, 24], [192, 168, 0, 0, 16], [198, 18, 0, 0, 15], [198, 51, 100, 0, 24], [203, 0, 113, 0, 24],
+    [224, 0, 0, 0, 4], [240, 0, 0, 0, 4],
+];
+
+function ipv4Number([a = 0, b = 0, c = 0, d = 0]: number[]) {
+    return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
+}
+
+function privateIpv4(parts: number[]) {
+    const address = ipv4Number(parts);
+    return SPECIAL_IPV4.some(([a, b, c, d, bits]) => (address ^ ipv4Number([a, b, c, d])) >>> (32 - bits) === 0);
 }
 
 function ipv4Parts(host: string) {
@@ -108,12 +128,22 @@ function ipv6Groups(address: string) {
     return filled.length === 8 ? filled.map(group => parseInt(group, 16)) : undefined;
 }
 
+function embeddedIpv4(bytes: number[], prefixBits: number) {
+    return bytes.filter((_, index) => index >= prefixBits / 8 && index !== 8).slice(0, 4);
+}
+
+function startsWith(groups: number[], prefix: number[]) {
+    return prefix.every((group, index) => groups[index] === group);
+}
+
 function privateIpv6(groups: number[]) {
-    const [first = 0, , , , , sixth = 0, seventh = 0, last = 0] = groups;
-    const zeroPrefix = (length: number) => groups.slice(0, length).every(group => group === 0);
-    if (zeroPrefix(7) && last <= 1) return true;
-    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return true;
-    return zeroPrefix(5) && sixth === 0xffff && privateIpv4([seventh >> 8, seventh & 0xff]);
+    const bytes = groups.flatMap(group => [group >> 8, group & 0xff]);
+    if (startsWith(groups, [0, 0, 0, 0, 0, 0xffff])) return privateIpv4(bytes.slice(12));
+    if (startsWith(groups, [0x64, 0xff9b, 0, 0, 0, 0])) return privateIpv4(bytes.slice(12));
+    if (startsWith(groups, [0x64, 0xff9b, 1])) return [48, 56, 64, 96].some(bits => privateIpv4(embeddedIpv4(bytes, bits)));
+    if (groups[0] === 0x2002) return privateIpv4(bytes.slice(2, 6));
+    if (startsWith(groups, [0x2001, 0xdb8])) return true;
+    return (groups[0]! & 0xe000) !== 0x2000;
 }
 
 export function isIpAddress(address: string) {

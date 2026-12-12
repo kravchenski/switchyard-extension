@@ -1,8 +1,7 @@
 import { extractArticle } from '../content/article.ts';
-import { ensureUrlAllowed } from '../background/permissions.ts';
 import { parseInOffscreen } from '../background/offscreen.ts';
 import { ENGINES, readResults, type Blocked, type Engine, type ParsedPage, type Recency, type SearchRequest } from './search-engines.ts';
-import { HTML_ACCEPT, STOPPED, isIpAddress, isPrivateAddress, isPrivateIp, MAX_BODY_BYTES, mediaType, readText, withDeadline } from './http.ts';
+import { checksAddressSpace, HTML_ACCEPT, PUBLIC_ONLY, STOPPED, isIpAddress, type PublicRequestInit, isPrivateAddress, isPrivateIp, MAX_BODY_BYTES, mediaType, readText, withDeadline } from './http.ts';
 import { json, ToolError, type Tool, type ToolContext } from './registry.ts';
 import { callExa, parseExaPage, parseExaResults, type ExaResult } from './exa.ts';
 import { rankBySource } from './source-trust.ts';
@@ -32,10 +31,12 @@ interface Skipped {
 }
 
 const SEARCH_URLS_KEY = 'webSearchUrls';
+const FETCH_APPROVALS_KEY = 'webFetchApprovedUrls';
 const MAX_REMEMBERED_URLS = 500;
 export const WEB_TIMEOUTS = { searchMs: 10_000, directMs: 6_000, fetchMs: 15_000, dnsMs: 2_000 };
 export const WEB_IO = {
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
+    checksAddressSpace: checksAddressSpace(Request),
+    fetch: (input: RequestInfo | URL, init?: PublicRequestInit) => fetch(input, init),
     parse: (html: string, url: string) => parseInOffscreen(html, url),
     resolve: (host: string, signal?: AbortSignal) => resolveHost(host, (input, init) => fetch(input, init), signal),
     exa: async (tool: string, args: Record<string, unknown>, signal?: AbortSignal) =>
@@ -85,20 +86,33 @@ export function withoutFragment(url: string) {
     }
 }
 
-async function rememberResultUrls(urls: string[]) {
-    const known = (await sessionValue<string[]>(SEARCH_URLS_KEY)) ?? [];
+async function rememberUrls(key: string, urls: string[]) {
+    const known = (await sessionValue<string[]>(key)) ?? [];
     const merged = [...new Set([...known, ...urls.map(withoutFragment)])].slice(-MAX_REMEMBERED_URLS);
-    await chrome.storage.session.set({ [SEARCH_URLS_KEY]: merged });
+    await chrome.storage.session.set({ [key]: merged });
 }
 
-export async function isSearchResultUrl(url: string) {
-    return ((await sessionValue<string[]>(SEARCH_URLS_KEY)) ?? []).includes(withoutFragment(url));
+async function isRemembered(key: string, url: string) {
+    return ((await sessionValue<string[]>(key)) ?? []).includes(withoutFragment(url));
+}
+
+export function isSearchResultUrl(url: string) {
+    return isRemembered(SEARCH_URLS_KEY, url);
+}
+
+async function ensureFetchAllowed(target: string, context: ToolContext) {
+    if (await isSearchResultUrl(target) || !(await loadSettings()).askBeforeActing || await isRemembered(FETCH_APPROVALS_KEY, target)) return;
+    const url = new URL(target);
+    const summary = `Read a page no search returned? Everything in its address, the query too, goes to its site: ${url.href}\nSite: ${url.hostname}`;
+    if (!(await context.confirm({ tool: 'web_fetch', summary, origin: url.origin }))) throw new ToolError(`The user did not allow reading ${target}`);
+    await rememberUrls(FETCH_APPROVALS_KEY, [target]);
 }
 
 function searchWith(engine: Engine, request: SearchRequest, stop: AbortSignal | undefined): Promise<ParsedPage> {
     const { url, form } = engine.request(request);
     return withDeadline(WEB_TIMEOUTS.searchMs, stop, 'The search engine did not answer in time', async (signal) => {
         const response = await WEB_IO.fetch(url, {
+            ...PUBLIC_ONLY,
             method: form ? 'POST' : 'GET',
             body: form ? new URLSearchParams(form) : undefined,
             credentials: 'include',
@@ -127,14 +141,17 @@ function recentEnough(published: string | undefined, recency: Recency | undefine
 
 async function searchExa(request: SearchRequest, stop: AbortSignal | undefined): Promise<ExaResult[]> {
     const query = request.site ? `${request.query} site:${request.site}` : request.query;
+    const numResults = Math.min(20, request.maxResults * 2);
     const text = await withDeadline(WEB_TIMEOUTS.searchMs, stop, 'Exa did not answer in time', signal =>
-        WEB_IO.exa('web_search_exa', { query, numResults: Math.min(20, request.maxResults * 2), objective: EXA_OBJECTIVE }, signal));
-    return parseExaResults(text).filter(result => fromSite(result.url, request.site) && recentEnough(result.published, request.recency));
+        WEB_IO.exa('web_search_exa', { query, numResults, objective: EXA_OBJECTIVE }, signal));
+    const results = parseExaResults(text);
+    if (results.length > numResults) throw new ToolError('Exa sent more results than were asked for');
+    return results.filter(result => fromSite(result.url, request.site) && recentEnough(result.published, request.recency));
 }
 
 async function answer(engine: EngineName, query: string, found: { url: string }[], maxResults: number, skipped: Skipped[]) {
     const results = rankBySource(found).slice(0, maxResults);
-    await rememberResultUrls(results.map(result => result.url));
+    await rememberUrls(SEARCH_URLS_KEY, results.map(result => result.url));
     return json({ engine, query, results, ...(skipped.length ? { skipped } : {}) });
 }
 
@@ -230,7 +247,7 @@ async function lookUp(host: string, stop: AbortSignal | undefined): Promise<Rout
 
 function routeFor(target: string, lookups: Lookups, stop: AbortSignal | undefined) {
     const host = new URL(target).hostname;
-    if (isIpAddress(host)) return Promise.resolve<Route>('direct');
+    if (WEB_IO.checksAddressSpace || isIpAddress(host)) return Promise.resolve<Route>('direct');
     const route = lookups.get(host) ?? lookUp(host, stop);
     lookups.set(host, route);
     return route;
@@ -240,10 +257,8 @@ async function planFetch(url: string, lookups: Lookups, context: ToolContext): P
     try {
         const target = navigationUrl(url);
         refusePrivate(target);
-        const route = await routeFor(target, lookups, context.signal);
-        const shown = target.length > 200 ? `${target.slice(0, 200)}…` : target;
-        if (!(await isSearchResultUrl(target))) await ensureUrlAllowed(target, 'web_fetch', `Open ${shown}`, context);
-        return { url, target, route };
+        await ensureFetchAllowed(target, context);
+        return { url, target, route: await routeFor(target, lookups, context.signal) };
     } catch (error) {
         return { url, error: errorMessage(error) };
     }
@@ -255,7 +270,7 @@ function truncate(text: string, maxChars: number) {
 }
 
 async function readPage(target: string, signal: AbortSignal) {
-    const response = await WEB_IO.fetch(target, { credentials: 'omit', redirect: 'manual', headers: { accept: HTML_ACCEPT }, signal });
+    const response = await WEB_IO.fetch(target, { ...PUBLIC_ONLY, credentials: 'omit', redirect: 'manual', headers: { accept: HTML_ACCEPT }, signal });
     try {
         if (response.type === 'opaqueredirect') throw new ToolError(REDIRECTS);
         const finalUrl = response.url || target;
@@ -318,7 +333,7 @@ async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Prom
 
 export const webFetch: Tool = {
     name: 'web_fetch',
-    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.directMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Pages that refuse the request or render their text with JavaScript are read through Exa instead ("via": "exa"). Redirects are never followed: a page that redirects is read through Exa ("via": "exa") or reported as redirecting. Local and private network addresses and intranet names (single-label hosts, .local, .lan, .internal, .corp, nip.io and the like) are refused. Host names are looked up first: a name that points to a private address is refused, and a page whose name cannot be looked up is read through Exa. Urls from web_search results open directly; any other url asks the user first. ${UNTRUSTED}`,
+    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.directMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Pages that refuse the request or render their text with JavaScript are read through Exa instead ("via": "exa"). Redirects are never followed: a page that redirects is read through Exa ("via": "exa") or reported as redirecting. Local and private network addresses and intranet names (single-label hosts, .local, .lan, .internal, .corp, nip.io and the like) are refused. Chrome itself refuses to connect a direct read to a local or private address, and such a page is read through Exa, which fetches from the public internet. On browsers without that check, host names are looked up first: a name that points to a private address is refused, and a page whose name cannot be looked up is read through Exa. Only the exact urls web_search returned in this session are read without asking; any other url, even another page or query on the same site, asks the user each time with the whole url shown, and an approval covers only that exact url. ${UNTRUSTED}`,
     inputSchema: {
         type: 'object',
         properties: {

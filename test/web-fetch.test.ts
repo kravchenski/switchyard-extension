@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { WEB_IO, WEB_TIMEOUTS, webFetch, webSearch } from '../src/tools/web.ts';
 import { GOOGLE_RESULTS, PUBLIC_IP, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
+import { ensureUrlAllowed, isApproved } from '../src/background/permissions.ts';
 
 const registry = new ToolRegistry().register(webSearch, webFetch);
 
@@ -45,9 +46,22 @@ describe('web_fetch', () => {
 
         expect(fake.confirms).toHaveLength(1);
         expect(fake.confirms[0]!.tool).toBe('web_fetch');
-        expect(fake.confirms[0]!.summary).toContain('Open https://other.example/page');
-        expect(result).toEqual([{ url: 'https://other.example/page', title: '', text: '', error: 'The user did not allow acting on https://other.example' }]);
+        expect(fake.confirms[0]!.summary).toContain('https://other.example/page');
+        expect(result).toEqual([{ url: 'https://other.example/page', title: '', text: '', error: 'The user did not allow reading https://other.example/page' }]);
         expect(fake.requests).toEqual([]);
+    });
+
+    test('looks nothing up and requests nothing for a url the user declined', async () => {
+        fake.approve = false;
+        const calls: unknown[] = [];
+        WEB_IO.exa = async (_tool, args) => { calls.push(args); return '# Page\n\ntext'; };
+
+        const [page] = await fetchPages(['https://c2VjcmV0.x.evil.example/']);
+
+        expect(page.error).toContain('did not allow');
+        expect(fake.lookups).toEqual([]);
+        expect(fake.requests).toEqual([]);
+        expect(calls).toEqual([]);
     });
 
     test('reads an approved url that no search returned', async () => {
@@ -97,7 +111,7 @@ describe('web_fetch', () => {
     });
 
     test('reads public addresses that only look close to private ranges', async () => {
-        const urls = ['http://172.32.0.1/', 'http://100.128.0.1/', 'http://192.169.0.1/', 'http://[2001:db8::1]/', 'http://localhost.example/'];
+        const urls = ['http://172.32.0.1/', 'http://100.128.0.1/', 'http://192.169.0.1/', 'http://[2606:4700::1111]/', 'http://localhost.example/'];
         fake.pages = Object.fromEntries(urls.map(url => [url, article('Public')]));
 
         expect(errors(await fetchPages(urls))).toEqual(Array(urls.length).fill(undefined));
@@ -172,12 +186,91 @@ describe('web_fetch', () => {
         expect(errorText(await registry.call('web_fetch', { urls: Array(7).fill('https://a.example/') }, context()))).toContain('urls');
     });
 
-    test('shortens very long urls in the permission prompt', async () => {
-        const url = `https://long.example/${'a'.repeat(300)}`;
+    test('shows the whole url in the permission prompt, however long', async () => {
+        const url = `https://long.example/${'a'.repeat(300)}?entry=${'b'.repeat(300)}`;
 
         await fetchPages([url]);
 
-        expect(fake.confirms[0]!.summary).toContain(`Open ${url.slice(0, 200)}… on https://long.example`);
+        expect(fake.confirms[0]!.summary).toContain(url);
+    });
+
+    test('asks again for another path or query on a site whose page the user allowed', async () => {
+        fake.pages = { 'https://docs.example/': article('Form') };
+
+        await fetchPages(['https://docs.example/forms/d/1/viewform']);
+        fake.approve = false;
+        const [page] = await fetchPages(['https://docs.example/forms/d/1/formResponse?entry.1=secret']);
+
+        expect(fake.confirms.map(request => request.summary.includes('formResponse?entry.1=secret'))).toEqual([false, true]);
+        expect(page.error).toBe('The user did not allow reading https://docs.example/forms/d/1/formResponse?entry.1=secret');
+        expect(fake.requests.map(request => request.url)).toEqual(['https://docs.example/forms/d/1/viewform']);
+    });
+
+    test('shows the canonical address and its ASCII host when asking about a lookalike domain', async () => {
+        fake.approve = false;
+        await fetchPages(['https://www.\u0430pple.com/?q=secret', 'https://evil.example\\@trusted.example/']);
+
+        const [lookalike, backslash] = fake.confirms;
+        expect(lookalike!.summary).toContain('https://www.xn--pple-43d.com/?q=secret');
+        expect(lookalike!.summary).toContain('Site: www.xn--pple-43d.com');
+        expect(lookalike!.summary).not.toContain('\u0430');
+        expect(lookalike!.origin).toBe('https://www.xn--pple-43d.com');
+        expect(backslash!.summary).toContain('Site: evil.example');
+        expect(backslash!.origin).toBe('https://evil.example');
+    });
+
+    test('reads an allowed url again in the same session without asking', async () => {
+        fake.pages = { 'https://other.example/': article('Other') };
+
+        await fetchPages(['https://other.example/page']);
+        await fetchPages(['https://other.example/page']);
+
+        expect(fake.confirms).toHaveLength(1);
+        expect(fake.requests).toHaveLength(2);
+    });
+
+    test('keeps web_fetch approvals apart from approvals to act on a site', async () => {
+        fake.pages = { 'https://other.example/': article('Other') };
+
+        await fetchPages(['https://other.example/page']);
+        expect(await isApproved('https://other.example/page')).toBe(false);
+
+        await ensureUrlAllowed('https://acted.example/', 'navigate', 'Open the page', context());
+        await fetchPages(['https://acted.example/page']);
+        expect(fake.confirms.map(request => request.tool)).toEqual(['web_fetch', 'navigate', 'web_fetch']);
+    });
+});
+
+describe('web_fetch where Chrome checks the address it connects to', () => {
+    test('reads directly without any DNS lookup and lets Chrome connect only to public addresses', async () => {
+        WEB_IO.checksAddressSpace = true;
+        fake.pages = { 'https://one.example/': article('One') };
+
+        const [page] = await fetchPages(['https://one.example/a']);
+
+        expect(page.title).toBe('One');
+        expect(fake.lookups).toEqual([]);
+        expect(fake.requests.map(request => [request.url, request.targetAddressSpace])).toEqual([['https://one.example/a', 'public']]);
+    });
+
+    test('reads through Exa a page Chrome would not connect to because its name points to a local address', async () => {
+        WEB_IO.checksAddressSpace = true;
+        fake.pages = { 'https://rebind.example/': { fail: 'Failed to fetch' } };
+        WEB_IO.exa = async () => '# Public copy\nURL: https://rebind.example/\n\nThe public text.';
+
+        const [page] = await fetchPages(['https://rebind.example/']);
+
+        expect(page).toEqual({ url: 'https://rebind.example/', title: 'Public copy', text: 'The public text.', via: 'exa' });
+        expect(fake.lookups).toEqual([]);
+    });
+
+    test('still looks names up where Chrome does not check, and lets Chrome connect only to public addresses', async () => {
+        fake.pages = { 'https://one.example/': article('One') };
+
+        await fetchPages(['https://one.example/a']);
+
+        expect(fake.lookups).toEqual(['one.example']);
+        expect(fake.requests.map(request => request.targetAddressSpace)).toEqual(['public']);
     });
 });
 
@@ -315,7 +408,7 @@ describe('web_fetch with Exa as a second reader', () => {
         expect(calls).toEqual([]);
     });
 
-    test('refuses public names that resolve to a private address without asking, requesting or using Exa', async () => {
+    test('refuses public names that resolve to a private address after the user allowed them, without requesting or using Exa', async () => {
         fake.dns = { 'intra.attacker.example': [PUBLIC_IP, '10.0.0.1'], 'v6.attacker.example': ['fd00::1'], 'mapped.attacker.example': ['::ffff:7f00:1'] };
         const calls = exaReads('# Intranet\n\nsecret');
 
@@ -323,7 +416,7 @@ describe('web_fetch with Exa as a second reader', () => {
 
         expect(errors(pages)).toEqual([PRIVATE, PRIVATE, PRIVATE]);
         expect(fake.requests).toEqual([]);
-        expect(fake.confirms).toEqual([]);
+        expect(fake.confirms).toHaveLength(3);
         expect(calls).toEqual([]);
     });
 

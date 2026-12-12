@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect } from 'bun:test';
 import { WEB_IO, WEB_TIMEOUTS } from '../src/tools/web.ts';
 import type { ConfirmRequest, ToolContext, ToolResult } from '../src/tools/registry.ts';
 import { parseHtml } from './html.ts';
+import type { PublicRequestInit } from '../src/tools/http.ts';
 
 export const GOOGLE_RESULTS = `
     <div id="rso">
@@ -30,6 +31,7 @@ export interface SentRequest {
     body: string;
     credentials?: RequestCredentials;
     redirect?: RequestRedirect;
+    targetAddressSpace?: string;
 }
 
 interface FakeBrowser {
@@ -71,9 +73,9 @@ async function fakeResolve(host: string) {
     return answer;
 }
 
-async function fakeFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+async function fakeFetch(input: RequestInfo | URL, init: PublicRequestInit = {}) {
     const url = String(input);
-    fake.requests.push({ url, method: init.method ?? 'GET', body: init.body ? String(init.body) : '', credentials: init.credentials, redirect: init.redirect });
+    fake.requests.push({ url, method: init.method ?? 'GET', body: init.body ? String(init.body) : '', credentials: init.credentials, redirect: init.redirect, targetAddressSpace: init.targetAddressSpace });
     fake.onFetch?.(url);
     const page = responseFor(url);
     if (page.hang) return new Promise<Response>(() => undefined);
@@ -132,6 +134,7 @@ export function installFakeBrowser() {
     beforeEach(() => {
         Object.assign(fake, freshBrowser());
         WEB_IO.fetch = fakeFetch;
+        WEB_IO.checksAddressSpace = false;
         WEB_IO.resolve = fakeResolve;
         WEB_IO.parse = async (html, url) => parseHtml(html, url);
         WEB_IO.exa = async () => { throw new Error(EXA_OFF.reason); };

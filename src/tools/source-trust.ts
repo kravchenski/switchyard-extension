@@ -10,6 +10,7 @@ const REFERENCE = [
     'doi.org', 'pubmed.ncbi.nlm.nih.gov', 'thelancet.com', 'nejm.org', 'bmj.com', 'plos.org', 'cell.com', 'pnas.org',
     'un.org', 'unesco.org', 'worldbank.org', 'imf.org', 'oecd.org', 'guinnessworldrecords.com', 'ourworldindata.org',
     'developer.mozilla.org', 'w3.org', 'ietf.org', 'rfc-editor.org', 'iso.org', 'merriam-webster.com', 'oed.com',
+    'britishmuseum.org', 'museums.by', 'museum.by', 'nlb.by', 'bsu.by', 'bntu.by', 'bsuir.by', 'bsatu.by',
 ];
 
 const NEWS = [
@@ -32,11 +33,6 @@ function hostOf(url: string) {
     }
 }
 
-const REPOSITORY_LABELS = /^(rep|repository|repo|dspace|elib|libeldoc|eprints|scholar|digital)\./;
-function isMuseum(host: string) {
-    return host.split('.').slice(0, -1).some(label => /museums?$/.test(label));
-}
-
 function belongsTo(host: string, domains: string[]) {
     return domains.some(domain => host === domain || host.endsWith(`.${domain}`));
 }
@@ -45,7 +41,7 @@ export function sourceKind(url: string): SourceKind {
     const host = hostOf(url);
     if (!host) return 'unrated';
     if (OFFICIAL_SUFFIXES.some(pattern => pattern.test(host))) return 'official';
-    if (belongsTo(host, REFERENCE) || REPOSITORY_LABELS.test(host) || isMuseum(host)) return 'reference';
+    if (belongsTo(host, REFERENCE) || host.endsWith('.museum')) return 'reference';
     if (belongsTo(host, NEWS)) return 'news';
     if (belongsTo(host, USER_CONTENT) || /(^|\.)pinterest\.[a-z.]+$/.test(host)) return 'user content';
     return 'unrated';
