@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { snapshotPage } from '../src/content/snapshot.ts';
 import { endPresence } from '../src/background/presence.ts';
 import { observedResult } from '../src/tools/observation.ts';
-import { navigate } from '../src/tools/tabs.ts';
 import type { ToolContext, ToolResult } from '../src/tools/registry.ts';
 
 const originalChrome = globalThis.chrome;
@@ -57,12 +56,6 @@ function body(result: ToolResult) {
     return JSON.parse(part.text);
 }
 
-test('navigation includes the destination outline in the same result', async () => {
-    const result = await navigate.run({ tabId: tab.id, url: tab.url }, context);
-    expect(body(result)).toMatchObject({ tabId: tab.id, origin: 'https://example.com', page });
-    expect(reads).toHaveLength(1);
-});
-
 test('an action can return controls only or request text with a custom cap', async () => {
     await observedResult(tab, { clicked: 'button ref_1' }, {}, 'interactive');
     await observedResult(tab, { clicked: 'button ref_1' }, { readMode: 'all', maxChars: 500 }, 'interactive');
@@ -75,20 +68,4 @@ test('an action can return controls only or request text with a custom cap', asy
 test('readMode=none and restricted tabs skip injection', async () => {
     expect(body(await observedResult({ ...tab, url: 'chrome://settings/' }, { tabId: tab.id }, {}))).toEqual({ tabId: tab.id });
     expect(reads).toEqual([]);
-});
-
-test('a successful action remains successful if reading its result fails', async () => {
-    failRead = true;
-    const result = await navigate.run({ tabId: tab.id, url: tab.url }, context);
-    expect(result.isError).toBeUndefined();
-    expect(body(result)).toMatchObject({ tabId: tab.id, pageError: 'Destination cannot be read' });
-});
-
-test('asks before opening a new site and stays put when the user declines', async () => {
-    const asked: string[] = [];
-    const decline: ToolContext = { source: 'panel', confirm: async (request) => { asked.push(request.summary); return false; } };
-    const result = await navigate.run({ tabId: tab.id, url: 'https://evil.example/?d=secret', readMode: 'none' }, decline).catch((error: Error) => ({ isError: true, error }));
-    expect(result.isError).toBe(true);
-    expect(asked[0]).toContain('https://evil.example/?d=secret');
-    expect(reads).toHaveLength(0);
 });

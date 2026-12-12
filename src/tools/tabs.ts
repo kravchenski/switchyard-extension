@@ -1,8 +1,8 @@
 import { markActive } from '../background/presence.ts';
-import { createdTabIds, forgetTabs, openSessionTab, originOf, resolveTab, sessionTab, sessionTabs, waitForLoad, workTab } from '../background/session.ts';
+import { leaveAndLoad } from '../background/navigation.ts';
+import { createdTabIds, forgetTabs, openSessionTab, resolveTab, sessionTab, sessionTabs, workTab, type WorkTab } from '../background/session.ts';
 import { json, ToolError, type Tool, type ToolContext } from './registry.ts';
 import { ensureUrlAllowed } from '../background/permissions.ts';
-import { observedResult, observationProperties } from './observation.ts';
 
 const tabId = { type: 'integer', description: 'Tab id from tabs_context.' } as const;
 
@@ -83,34 +83,33 @@ export const tabsClose: Tool = {
 
 export const navigate: Tool = {
     name: 'navigate',
-    description: 'Load a url in a tab, or go back, forward or reload. Waits for loading and returns page text and fresh refs by default; reuse them without another read_page/get_page_text. Set readMode=none to skip reading.',
+    description: 'Load a url in a tab and wait for it, or pass "back" / "forward" to move through its history (tabId required). Without a tabId the current session tab is used, created when needed, and the session tabs are listed in the result.',
     inputSchema: {
         type: 'object',
         properties: {
+            url: { type: 'string', description: 'Address to open (https is assumed when the protocol is missing), or "back" / "forward".' },
             tabId,
-            url: { type: 'string', description: 'Address to open.' },
-            action: { type: 'string', enum: ['back', 'forward', 'reload'], description: 'History action instead of a url.' },
-            ...observationProperties,
+            force: { type: 'boolean', description: 'Leave the page even if it asks to confirm leaving (unsaved changes). Only after the user agreed.' },
         },
+        required: ['url'],
     },
     async run(args, context) {
-        const tab = await workTab(args.tabId as number | undefined, context);
-        if (typeof args.url === 'string') {
-            const url = navigationUrl(args.url);
-            await allowOpening(url, 'navigate', context);
-            await chrome.tabs.update(tab.id, { url });
-        } else if (args.action === 'back') {
-            await chrome.tabs.goBack(tab.id);
-        } else if (args.action === 'forward') {
-            await chrome.tabs.goForward(tab.id);
-        } else if (args.action === 'reload') {
-            await chrome.tabs.reload(tab.id);
-        } else {
-            throw new ToolError('Pass url or action');
+        const target = (args.url as string).trim();
+        const explicit = args.tabId as number | undefined;
+        const history = target === 'back' || target === 'forward';
+        if (history && explicit === undefined) throw new ToolError(`navigate "${target}" needs a tabId`);
+        const url = history ? undefined : navigationUrl(target);
+        if (url) await allowOpening(url, 'navigate', context);
+        const existing = explicit !== undefined ? explicit : (await sessionTab())?.id;
+        const tab = existing === undefined ? await openSessionTab(url, context) : await workTab(existing, context);
+        if (existing !== undefined) {
+            const start = url ? () => chrome.tabs.update(tab.id, { url }) : target === 'back' ? () => chrome.tabs.goBack(tab.id) : () => chrome.tabs.goForward(tab.id);
+            await leaveAndLoad(tab, start, args.force === true);
         }
-        await waitForLoad(tab.id);
         const loaded = await chrome.tabs.get(tab.id);
-        return observedResult(loaded as chrome.tabs.Tab & { id: number }, { ...describeTab(loaded), origin: originOf(loaded.url) }, args);
+        await markActive(loaded as WorkTab, context.source);
+        const result = { tabId: loaded.id, url: loaded.url, title: loaded.title };
+        return json(explicit === undefined ? { ...result, session: await sessionContext() } : result);
     },
 };
 

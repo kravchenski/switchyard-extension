@@ -6,11 +6,16 @@ const IDLE_DETACH_MS = 30_000;
 const attached = new Set<number>();
 const idleTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
-chrome.debugger.onDetach.addListener((source) => {
-    if (source.tabId !== undefined) forget(source.tabId);
-});
+let watching = false;
 
-chrome.tabs.onRemoved.addListener(forget);
+function watch() {
+    if (watching) return;
+    watching = true;
+    chrome.debugger.onDetach.addListener((source) => {
+        if (source.tabId !== undefined) forget(source.tabId);
+    });
+    chrome.tabs.onRemoved.addListener(forget);
+}
 
 function forget(tabId: number) {
     attached.delete(tabId);
@@ -19,6 +24,7 @@ function forget(tabId: number) {
 }
 
 async function attach(tabId: number) {
+    watch();
     if (attached.has(tabId)) return;
     try {
         await chrome.debugger.attach({ tabId }, PROTOCOL_VERSION);
