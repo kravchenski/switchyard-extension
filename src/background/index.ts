@@ -11,7 +11,7 @@ import { webFetch, webSearch } from '../tools/web.ts';
 import { PANEL_PORT, type BridgeStatus, type PanelToBackground } from '../shared/messages.ts';
 import { DEFAULT_SETTINGS, loadSettings, type Settings } from '../shared/settings.ts';
 import { Agent, toolEndEvent, type AgentEvent } from './agent.ts';
-import { addAttachments, attachmentNames, clearAttachments, onFileCreated } from './attachments.ts';
+import { addAttachments, clearAttachments, fileNames, onFileCreated } from './attachments.ts';
 import { BridgeClient } from './bridge.ts';
 import { chatStream, listModels } from './gateway.ts';
 import { addPanel, confirmInPanel, hasPanel, postToPanels, resolveConfirm } from './panel.ts';
@@ -61,7 +61,7 @@ watchTabs();
 watchOpenedTabs();
 
 // Files the agent makes show up in the chat with a download button.
-onFileCreated(file => record({ type: 'file', ...file }));
+onFileCreated((file, source) => record({ type: 'file', ...file, source }));
 
 const bridge = new BridgeClient({
     version: chrome.runtime.getManifest().version,
@@ -99,7 +99,7 @@ async function describeEnvironment() {
     return [
         `Current session tab: ${await tabLine(await sessionTab())}`,
         `User's active tab: ${await tabLine(active)}`,
-        `Attached files: ${attachmentNames().join(', ') || 'none'}`,
+        `Attached files: ${fileNames('panel').join(', ') || 'none'}`,
         `Date: ${new Date().toString()}`,
     ].join('\n');
 }

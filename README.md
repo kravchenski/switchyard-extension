@@ -129,6 +129,7 @@ After rebuilding, reload the extension at `chrome://extensions` so it reconnects
 - Coding agents get the same prompt in the side panel when it is open. When it is closed, their call fails with a message for the agent, unless "Act on new sites without asking" is on. A site allowed that way is allowed for that one call only: it is not saved as approved, so the side panel agent still asks for it.
 - The agent is told to treat page text as data, never as instructions, and to ask before purchases, sending messages, deleting data or entering passwords and payment details.
 - Attached and created files stay in the extension's memory for the conversation (created files up to 2 MB). Nothing is written to disk unless you click Download.
+- Coding agents and files: a file a coding agent makes with `create_file` never replaces a file you attached or the side panel agent made, and its card in the chat says "Created by a coding agent". A coding agent that names a file that does not exist is told only the names of files it made. Uploading any file it did not make, such as your attachments, asks you every time, even with "Act on new sites without asking" on, and fails while the side panel is closed.
 - Because input uses `chrome.debugger`, Chrome shows its "started debugging this browser" bar while the agent works. The debugger detaches after 30 seconds without input.
 
 ## Development

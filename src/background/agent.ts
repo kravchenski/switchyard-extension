@@ -1,4 +1,4 @@
-import type { ToolContext, ToolDefinition, ToolResult } from '../tools/registry.ts';
+import type { ToolContext, ToolDefinition, ToolResult, ToolSource } from '../tools/registry.ts';
 import { decodeText, formatSize, isImage, isText, type Attachment } from '../shared/attachments.ts';
 import { SKILLS } from '../skills/index.ts';
 import type { ChatContentPart, ChatMessage, ChatStream, ChatToolCall } from './gateway.ts';
@@ -10,7 +10,7 @@ export type AgentEvent =
     | { type: 'user'; text: string; files?: string[] }
     | { type: 'question'; id: string; question: string; options: string[]; multiSelect: boolean }
     | { type: 'answer'; id: string; text: string }
-    | { type: 'file'; name: string; mimeType: string; size: number; data: string }
+    | { type: 'file'; name: string; mimeType: string; size: number; data: string; source: ToolSource }
     | { type: 'assistant'; text: string }
     | { type: 'tool-start'; id: string; name: string; args: string; source?: 'bridge' }
     | { type: 'tool-end'; id: string; text: string; images: string[]; isError: boolean }

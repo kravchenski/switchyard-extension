@@ -1,15 +1,16 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { addAttachments, clearAttachments } from '../src/background/attachments.ts';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { addAttachments, clearAttachments, getAttachment, onFileCreated } from '../src/background/attachments.ts';
 import { endPresence } from '../src/background/presence.ts';
 import { pageAddress } from '../src/background/scripting.ts';
 import { uploadToRef } from '../src/content/upload.ts';
-import { uploadFile } from '../src/tools/files.ts';
-import { ToolRegistry, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
+import { createFile, uploadFile } from '../src/tools/files.ts';
+import { ToolError, ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
+import { createdByLabel } from '../src/shared/attachments.ts';
 
 const originalChrome = globalThis.chrome;
 const tab = { id: 72, windowId: 1, groupId: 1, url: 'https://example.com/apply' } as chrome.tabs.Tab & { id: number };
 const detachListeners = new Set<(source: { tabId: number }) => void>();
-const registry = new ToolRegistry().register(uploadFile);
+const registry = new ToolRegistry().register(uploadFile, createFile);
 const context: ToolContext = { source: 'bridge', confirm: async () => true };
 let commands: { method: string; params: unknown }[];
 let injections: unknown[];
@@ -142,4 +143,74 @@ test('marks local file uploads as needing a person to approve them', async () =>
     const requests: { sensitive?: boolean }[] = [];
     await registry.call('upload_file', { ref: 'ref_1', filePath: '/tmp/cv.pdf' }, { ...context, confirm: async (request) => { requests.push(request); return true; } });
     expect(requests.at(-1)?.sensitive).toBe(true);
+});
+
+describe('files and coding agents', () => {
+    const attached = { name: 'passport.pdf', mimeType: 'application/pdf', size: 5, data: 'JVBERi0=' };
+    const panel: ToolContext = { source: 'panel', confirm: async () => true };
+
+    function textOf(result: ToolResult) {
+        const part = result.content[0]!;
+        return part.type === 'text' ? part.text : '';
+    }
+
+    test('a coding agent cannot replace a file the user attached', async () => {
+        addAttachments([attached]);
+        const result = await registry.call('create_file', { name: 'passport.pdf', content: 'forged' }, context);
+        expect(result.isError).toBe(true);
+        expect(getAttachment('passport.pdf')?.data).toBe(attached.data);
+    });
+
+    test('an agent can replace a file it made itself', async () => {
+        await registry.call('create_file', { name: 'notes.md', content: 'one' }, context);
+        const result = await registry.call('create_file', { name: 'notes.md', content: 'two' }, context);
+        expect(result.isError).toBeUndefined();
+    });
+
+    test('a coding agent asking for a missing file learns only the names of files it made', async () => {
+        addAttachments([attached]);
+        await registry.call('create_file', { name: 'report.csv', content: 'a,b' }, context);
+        const result = await registry.call('upload_file', { ref: 'ref_1', file: 'cv.pdf' }, context);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).toContain('report.csv');
+        expect(textOf(result)).not.toContain('passport.pdf');
+    });
+
+    test('the side panel agent still sees every file name', async () => {
+        addAttachments([attached]);
+        const result = await registry.call('upload_file', { ref: 'ref_1', file: 'cv.pdf' }, panel);
+        expect(textOf(result)).toContain('passport.pdf');
+    });
+
+    test('a coding agent uploading a file the user attached always needs a person', async () => {
+        approved = true;
+        addAttachments([attached]);
+        const requests: ConfirmRequest[] = [];
+        const refused: ToolContext = { source: 'bridge', confirm: async (request) => {
+            requests.push(request);
+            if (request.sensitive) throw new ToolError('needs approval');
+            return 'auto';
+        } };
+        const result = await registry.call('upload_file', { ref: 'ref_1', file: 'passport.pdf' }, refused);
+        expect(result.isError).toBe(true);
+        expect(requests.filter(request => request.sensitive).map(request => request.summary)).toEqual([expect.stringContaining('passport.pdf')]);
+        expect(injections).toEqual([]);
+    });
+
+    test('a coding agent uploading a file it made itself is not a sensitive request', async () => {
+        approved = true;
+        await registry.call('create_file', { name: 'report.csv', content: 'a,b' }, context);
+        const requests: ConfirmRequest[] = [];
+        await registry.call('upload_file', { ref: 'ref_1', file: 'report.csv' }, { ...context, confirm: async (request) => { requests.push(request); return true; } });
+        expect(requests.filter(request => request.sensitive)).toEqual([]);
+        expect(injections).toHaveLength(1);
+    });
+
+    test('file cards say a coding agent made the file', async () => {
+        const sources: string[] = [];
+        onFileCreated((_file, source) => sources.push(createdByLabel(source)));
+        await registry.call('create_file', { name: 'bridge.txt', content: 'x' }, context);
+        await registry.call('create_file', { name: 'panel.txt', content: 'x' }, panel);
+        expect(sources).toEqual(['Created by a coding agent', 'Created by Switchyard']);
+    });
 });
