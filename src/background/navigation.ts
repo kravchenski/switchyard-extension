@@ -1,12 +1,16 @@
-import { ToolError } from '../tools/registry.ts';
+import { ToolError, type ToolContext } from '../tools/registry.ts';
 import { cdp } from './debugger.ts';
-import { isScriptable, waitForLoad, type WorkTab } from './session.ts';
+import { isScriptable, originOf, waitForLoad, type WorkTab } from './session.ts';
 
 const START_TIMEOUT_MS = 2_000;
 
 type Outcome = 'started' | 'dialog' | 'quiet';
 
-export async function leaveAndLoad(tab: WorkTab, start: () => Promise<unknown>, force: boolean) {
+function confirmLeaving(tab: WorkTab, context: Pick<ToolContext, 'confirm'>) {
+    return context.confirm({ tool: 'navigate', summary: `Leave "${tab.title ?? tab.url}" and discard its unsaved changes?`, origin: originOf(tab.url), sensitive: true });
+}
+
+export async function leaveAndLoad(tab: WorkTab, start: () => Promise<unknown>, force: boolean, context: Pick<ToolContext, 'confirm'>) {
     if (!isScriptable(tab.url)) {
         await start();
         await waitForLoad(tab.id);
@@ -31,7 +35,9 @@ export async function leaveAndLoad(tab: WorkTab, start: () => Promise<unknown>, 
         const quiet = new Promise<Outcome>(resolve => { timer = setTimeout(() => resolve('quiet'), START_TIMEOUT_MS); });
         const outcome = await Promise.race([dialog, started, quiet]);
         if (outcome === 'dialog') {
-            await cdp(tab.id, 'Page.handleJavaScriptDialog', { accept: force });
+            const leave = force && await confirmLeaving(tab, context);
+            await cdp(tab.id, 'Page.handleJavaScriptDialog', { accept: leave });
+            if (force && !leave) throw new ToolError('The user did not allow leaving this page, which would discard its unsaved changes. The page was left as it is.');
             if (!force) throw new ToolError('The page asked to confirm leaving it, which would discard unsaved changes. Navigation was cancelled; call navigate again with force: true to leave anyway.');
         }
     } finally {

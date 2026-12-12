@@ -1,6 +1,7 @@
 import { pageText, snapshotPage } from '../content/snapshot.ts';
 import { runInTab } from '../background/scripting.ts';
 import { workTab } from '../background/session.ts';
+import { ensureReadAllowed } from '../background/permissions.ts';
 import { completeChat } from '../background/gateway.ts';
 import { loadSettings } from '../shared/settings.ts';
 import { applyModelOrder, rankCandidates, type RankedMatch } from './find-rank.ts';
@@ -16,7 +17,7 @@ function header(snapshot: { url: string; title: string }, tab: number) {
 
 export const readPage: Tool = {
     name: 'read_page',
-    description: 'Read the page as an accessibility-style outline: roles, names, values and states, with refs like ref_12 that computer, form_input and upload_file accept. filter "interactive" keeps only controls; depth limits nesting; ref_id reads just the part of the page under one ref. Refs stay stable while the element exists.',
+    description: 'Read the page as an accessibility-style outline: roles, names, values and states, with refs like ref_12 that computer, form_input and upload_file accept. filter "interactive" keeps only controls; depth limits nesting; ref_id reads just the part of the page under one ref. Refs stay stable while the element exists. The first read of a site asks the user to approve it, like acting on it.',
     inputSchema: {
         type: 'object',
         properties: {
@@ -30,6 +31,7 @@ export const readPage: Tool = {
     },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
+        await ensureReadAllowed(tab, 'read_page', context);
         const rootRef = args.ref_id as string | undefined;
         const snapshot = await runInTab(tab, snapshotPage, {
             mode: (args.filter as 'interactive' | 'all' | undefined) ?? 'all',
@@ -87,7 +89,7 @@ async function modelOrder(query: string, matches: RankedMatch[], signal?: AbortS
 
 export const find: Tool = {
     name: 'find',
-    description: 'Find elements by describing them in plain words, e.g. "search bar", "add to cart button", "product titled organic mango", "email field". Returns up to 20 matches, best first, with refs for computer, form_input and upload_file. If several match, the result says so: describe the element more specifically.',
+    description: 'Find elements by describing them in plain words, e.g. "search bar", "add to cart button", "product titled organic mango", "email field". Returns up to 20 matches, best first, with refs for computer, form_input and upload_file. If several match, the result says so: describe the element more specifically. The first read of a site asks the user to approve it, like acting on it.',
     inputSchema: {
         type: 'object',
         properties: { tabId, query: { type: 'string', description: 'What the element is or does, in plain words.' } },
@@ -95,6 +97,7 @@ export const find: Tool = {
     },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
+        await ensureReadAllowed(tab, 'find', context);
         const query = args.query as string;
         const snapshot = await runInTab(tab, snapshotPage, { mode: 'interactive', maxChars: 0, candidates: true });
         const ranked = rankCandidates(query, snapshot.candidates ?? []);
@@ -110,10 +113,11 @@ export const find: Tool = {
 
 export const getPageText: Tool = {
     name: 'get_page_text',
-    description: 'Get the plain text of the page, for reading articles, results and long content. It has no refs; use read_page or find to act on elements.',
+    description: 'Get the plain text of the page, for reading articles, results and long content. It has no refs; use read_page or find to act on elements. The first read of a site asks the user to approve it, like acting on it.',
     inputSchema: { type: 'object', properties: { tabId, max_chars: maxChars }, required: ['tabId'] },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
+        await ensureReadAllowed(tab, 'get_page_text', context);
         const page = await runInTab(tab, pageText, (args.max_chars as number | undefined) ?? DEFAULT_MAX_CHARS);
         const cut = page.totalChars > page.text.length ? `\n\n[Truncated: showing ${page.text.length} of ${page.totalChars} characters.]` : '';
         return text(`${header(page, tab.id)}\n\n${page.text}${cut}`);

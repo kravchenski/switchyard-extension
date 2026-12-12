@@ -93,3 +93,18 @@ test('passes screenshots from batched actions through', async () => {
         Object.assign(globals, saved);
     }
 });
+
+test('reading inside a batch needs the site approved like a direct call', async () => {
+    fake.local.settings = { askBeforeActing: true };
+    const declining: ToolContext = { ...context, confirm: async () => false };
+    const result = await registry.call('browser_batch', {
+        actions: [
+            { tool: 'get_page_text', args: { tabId: tab.id } },
+            { tool: 'computer', args: { tabId: tab.id, action: 'screenshot' } },
+        ],
+    }, declining);
+    expect(result.isError).toBe(true);
+    expect(texts(result)).not.toContain('Results for mango');
+    expect(texts(result)).toContain('did not allow');
+    expect(commandsOf('Page.captureScreenshot')).toEqual([]);
+});

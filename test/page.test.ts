@@ -1,9 +1,9 @@
 import { addTab, fake, resetChrome } from './fake-chrome.ts';
-import { beforeEach, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
 import { pageText, snapshotPage, type Snapshot } from '../src/content/snapshot.ts';
 import { PAGE_TOOLS } from '../src/tools/page.ts';
-import { ToolRegistry, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
+import { ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
 
 const registry = new ToolRegistry().register(...PAGE_TOOLS);
 const context: ToolContext = { source: 'panel', confirm: async () => true };
@@ -95,4 +95,33 @@ test('get_page_text needs a tabId even when a tab is active', async () => {
     const result = await registry.call('get_page_text', {}, context);
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain('tabId');
+});
+
+describe('reading needs the site approved', () => {
+    const asked: ConfirmRequest[] = [];
+    let approve = false;
+    const asking: ToolContext = { source: 'panel', confirm: async (request) => { asked.push(request); return approve; } };
+
+    beforeEach(() => {
+        fake.local.settings = { askBeforeActing: true };
+        asked.length = 0;
+        approve = false;
+    });
+
+    test.each(['read_page', 'find', 'get_page_text'])('%s on an unapproved site asks first and reads nothing when declined', async (name) => {
+        const result = await registry.call(name, { tabId: tab.id, query: 'cart' }, asking);
+        expect(result.isError).toBe(true);
+        expect(textOf(result)).not.toContain('Add to cart');
+        expect(fake.injections.filter(injection => injection.func === snapshotPage || injection.func === pageText)).toEqual([]);
+        expect(asked.map(request => [request.tool, request.origin])).toEqual([[name, 'https://shop.example']]);
+    });
+
+    test('reading asks once per site and then reads the tab where it is now', async () => {
+        approve = true;
+        tab.url = 'https://redirected.example/inbox';
+        expect(textOf(await registry.call('get_page_text', { tabId: tab.id }, asking))).toContain('Organic mango');
+        expect(textOf(await registry.call('read_page', { tabId: tab.id }, asking))).toContain('Add to cart');
+        expect(asked.map(request => request.origin)).toEqual(['https://redirected.example']);
+        expect(asked[0]!.summary).toContain('Read');
+    });
 });

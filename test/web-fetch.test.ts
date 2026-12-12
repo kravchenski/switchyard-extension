@@ -85,19 +85,22 @@ describe('web_fetch', () => {
         expect(fake.requests).toEqual([]);
     });
 
+    test('refuses intranet names and wildcard DNS names for private addresses without asking, requesting or using Exa', async () => {
+        const exaCalls: unknown[] = [];
+        WEB_IO.exa = async (_tool, args) => { exaCalls.push(args); return '# Secret\n\ninternal'; };
+        const urls = ['http://nas/', 'http://nas.lan/', 'http://printer.local/', 'https://wiki.corp/', 'http://10-0-0-1.nip.io/', 'http://app.10.0.0.1.sslip.io/'];
+
+        expect(errors(await fetchPages(urls))).toEqual(Array(urls.length).fill(PRIVATE));
+        expect(fake.requests).toEqual([]);
+        expect(fake.confirms).toEqual([]);
+        expect(exaCalls).toEqual([]);
+    });
+
     test('reads public addresses that only look close to private ranges', async () => {
         const urls = ['http://172.32.0.1/', 'http://100.128.0.1/', 'http://192.169.0.1/', 'http://[2001:db8::1]/', 'http://localhost.example/'];
         fake.pages = Object.fromEntries(urls.map(url => [url, article('Public')]));
 
         expect(errors(await fetchPages(urls))).toEqual(Array(urls.length).fill(undefined));
-    });
-
-    test('refuses a page that redirected to a private address', async () => {
-        fake.pages = { 'https://jump.example/': { body: article('Router'), finalUrl: 'http://192.168.0.1/admin' } };
-
-        const [page] = await fetchPages(['https://jump.example/']);
-
-        expect(page).toEqual({ url: 'https://jump.example/', title: '', text: '', error: PRIVATE });
     });
 
     test('returns plain text, markdown, JSON and CSV as they are', async () => {
@@ -274,6 +277,33 @@ describe('web_fetch with Exa as a second reader', () => {
         const [page] = await fetchPages(['https://blocked.example/a']);
 
         expect(page.error).toBe('The server answered 403');
+    });
+
+    test('never follows a redirect itself and reads the redirecting page through Exa', async () => {
+        fake.pages = {
+            'https://jump.example/': { redirectTo: 'http://192.168.0.1/admin' },
+            'http://192.168.0.1/admin': article('Router'),
+        };
+        const calls = exaReads('# Moved\nURL: https://jump.example/\n\nThe public page text.');
+
+        const [page] = await fetchPages(['https://jump.example/']);
+
+        expect(page).toEqual({ url: 'https://jump.example/', title: 'Moved', text: 'The public page text.', via: 'exa' });
+        expect(fake.requests.map(request => [request.url, request.redirect])).toEqual([['https://jump.example/', 'manual']]);
+        expect(calls).toEqual([{ urls: ['https://jump.example/'], maxCharacters: 8000 }]);
+    });
+
+    test('says the page redirects when Exa cannot read it either', async () => {
+        fake.pages = {
+            'https://jump.example/': { redirectTo: 'http://nas.example/' },
+            'http://nas.example/': article('Nas'),
+        };
+        exaReads(new Error('Exa answered HTTP 502'));
+
+        const [page] = await fetchPages(['https://jump.example/']);
+
+        expect(page).toEqual({ url: 'https://jump.example/', title: '', text: '', error: 'The page redirects to another address, and Exa could not read it' });
+        expect(fake.requests.map(request => request.url)).toEqual(['https://jump.example/']);
     });
 
     test('never hands a private address to Exa', async () => {

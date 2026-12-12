@@ -55,8 +55,8 @@ async function target(tab: WorkTab, args: Args): Promise<{ point: Point; label: 
 function click(button: 'left' | 'right', count: number, verb: string): Handler {
     return async (tab, args, context) => {
         const modifiers = modifiersOf(args);
+        await ensureSiteAllowed(tab, 'computer', `${verb} ${typeof args.ref === 'string' ? args.ref : 'at a point'}`, context);
         const { point, label } = await target(tab, args);
-        await ensureSiteAllowed(tab, 'computer', `${verb} ${label}`, context);
         await clickAt(tab, point, button, count, modifiers);
         await settle(tab);
         return text(`${verb}ed ${label}`);
@@ -99,9 +99,10 @@ const HANDLERS: Record<Action, Handler> = {
         await settle(tab);
         return text(`Pressed ${keys}${repeat > 1 ? ` ${repeat} times` : ''}`);
     },
-    async scroll(tab, args) {
+    async scroll(tab, args, context) {
         const direction = args.scroll_direction as keyof typeof SCROLL_DELTAS | undefined;
         if (!direction) throw new ToolError('scroll needs scroll_direction');
+        await ensureSiteAllowed(tab, 'computer', `Scroll ${direction}`, context);
         const point = args.coordinate !== undefined || args.ref !== undefined
             ? (await target(tab, args)).point
             : await viewportSize(tab).then(size => ({ x: size.width / 2, y: size.height / 2 }));
@@ -110,12 +111,14 @@ const HANDLERS: Record<Action, Handler> = {
         await wheelAt(tab, point, unitX * ticks * SCROLL_TICK_PX, unitY * ticks * SCROLL_TICK_PX, modifiersOf(args));
         return text(`Scrolled ${direction} by ${ticks}`);
     },
-    async scroll_to(tab, args) {
+    async scroll_to(tab, args, context) {
         const ref = required(args, 'ref');
+        await ensureSiteAllowed(tab, 'computer', `Scroll ${ref} into view`, context);
         await locate(tab, ref);
         return text(`Scrolled ${ref} into view`);
     },
-    async hover(tab, args) {
+    async hover(tab, args, context) {
+        await ensureSiteAllowed(tab, 'computer', 'Move the mouse over the page', context);
         const { point, label } = await target(tab, args);
         await hoverAt(tab, point);
         return text(`Hovering over ${label}`);
@@ -127,10 +130,14 @@ const HANDLERS: Record<Action, Handler> = {
         await dragBetween(tab, from, to, modifiersOf(args));
         return text(`Dragged from (${from.x}, ${from.y}) to (${to.x}, ${to.y})`);
     },
-    screenshot: tab => screenshot(tab),
-    async zoom(tab, args) {
+    async screenshot(tab, _args, context) {
+        await ensureSiteAllowed(tab, 'computer', 'Take a screenshot', context);
+        return screenshot(tab);
+    },
+    async zoom(tab, args, context) {
         const region = args.region;
         if (!Array.isArray(region) || region.length !== 4 || !region.every(item => typeof item === 'number')) throw new ToolError('zoom needs region [x0, y0, x1, y1]');
+        await ensureSiteAllowed(tab, 'computer', 'Take a zoomed screenshot', context);
         return zoom(tab, region as [number, number, number, number]);
     },
     async wait(_tab, args, context) {
@@ -150,6 +157,7 @@ export const computer: Tool = {
         'hover (coordinate or ref); left_click_drag (start_coordinate to coordinate);',
         'screenshot (the viewport; reports its size); zoom (region [x0, y0, x1, y1] at full resolution); wait (duration seconds, up to 10).',
         'Prefer refs from read_page or find; take a screenshot before clicking by coordinate.',
+        'Every action except wait needs the site approved by the user, asked once per site.',
     ].join(' '),
     inputSchema: {
         type: 'object',

@@ -112,10 +112,12 @@ After rebuilding, reload the extension at `chrome://extensions` so it reconnects
 
 ## Safety
 
+- Reading a site needs its approval too: `read_page`, `find`, `get_page_text` and the `computer` screenshot, zoom, scroll, scroll_to and hover actions ask for the site the tab is on now, the same way acting does.
 - Clicks, typing, keys and drags with `computer`, `form_input`, attached-file uploads, and opening a site with `navigate` or `tabs_create` ask once per site per browser session. This can be turned off in Settings.
-- Closing a tab the agent did not open asks first. Page zoom shortcuts are refused, and leaving a page with unsaved changes needs `force`.
+- Redirects are re-checked: when `navigate` or `tabs_create` lands on another site than the one asked for, Switchyard asks again for the site it landed on and goes back, or closes the tab it opened, if you decline. The landing page must be `http` or `https` too.
+- Closing a tab the agent did not open asks first. Page zoom shortcuts are refused. Leaving a page with unsaved changes needs `force` and always asks you, every time; coding agents need the side panel open for that prompt.
 - Uploading a local `filePath` asks every time and shows the full path and the site. That prompt cannot be turned off, and coding agents need the side panel open for it even when "Act on new sites without asking" is on.
-- `web_search` and `web_fetch` never open tabs. `web_search` sends your search engine cookies so consent pages stay away; `web_fetch` sends no cookies, refuses local and private network addresses, and asks once per site before reading a url that no search returned.
+- `web_search` and `web_fetch` never open tabs. `web_search` sends your search engine cookies so consent pages stay away; `web_fetch` sends no cookies, refuses local and private network addresses and intranet-style names (single-label hosts, `.local`, `.lan`, `.internal`, `.corp` and similar, and wildcard DNS such as `nip.io` or `sslip.io`), and asks once per site before reading a url that no search returned. It never follows a redirect itself: a page that redirects is read through Exa, which fetches from the public internet, or reported as redirecting.
 - Search queries, and the addresses of pages read through Exa, go to Exa (mcp.exa.ai). An optional Exa key in Settings is sent in a header, never in a URL.
 - The agent opens and acts only on `http` and `https` pages: never `file://`, `chrome://` or extension pages, including Switchyard's own settings.
 - Coding agents get the same prompt in the side panel when it is open. When it is closed, their call fails with a message for the agent, unless "Act on new sites without asking" is on.

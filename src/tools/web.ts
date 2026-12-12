@@ -48,6 +48,7 @@ const MAX_URLS = 6;
 const HTML_TYPES = new Set(['text/html', 'application/xhtml+xml']);
 const TEXT_TYPES = new Set(['text/plain', 'text/markdown', 'application/json', 'text/csv']);
 const PRIVATE_ADDRESS = 'Switchyard does not read local or private network addresses';
+const REDIRECTS = 'The page redirects to another address';
 const BLOCKED_REASONS: Record<Blocked, string> = { consent: 'consent page', captcha: 'captcha or unusual traffic page', javascript: 'needs JavaScript' };
 const REST_REASONS: Partial<Record<Blocked, string>> = { captcha: 'resting after a captcha', javascript: 'resting after it needed JavaScript' };
 const RESTING_KEY = 'restingEngines';
@@ -232,10 +233,10 @@ function truncate(text: string, maxChars: number) {
 }
 
 async function readPage(target: string, signal: AbortSignal) {
-    const response = await WEB_IO.fetch(target, { credentials: 'omit', headers: { accept: HTML_ACCEPT }, signal });
+    const response = await WEB_IO.fetch(target, { credentials: 'omit', redirect: 'manual', headers: { accept: HTML_ACCEPT }, signal });
     try {
+        if (response.type === 'opaqueredirect') throw new ToolError(REDIRECTS);
         const finalUrl = response.url || target;
-        refusePrivate(finalUrl);
         if (!response.ok) throw new ToolError(`The server answered ${response.status}`);
         const type = mediaType(response);
         if (HTML_TYPES.has(type)) return extractArticle(await WEB_IO.parse(await readText(response), finalUrl));
@@ -269,6 +270,7 @@ async function fetchPage(url: string, target: string, maxChars: number, stop: Ab
         if (reason === PRIVATE_ADDRESS || stop?.aborted) return direct;
     }
     const viaExa = await readWithExa(target, maxChars, stop);
+    if (!viaExa && direct.error === REDIRECTS) return { ...direct, error: `${REDIRECTS}, and Exa could not read it` };
     if (!viaExa || viaExa.text.length <= direct.text.length) return direct;
     return { url, title: viaExa.title || direct.title, text: truncate(viaExa.text, maxChars), via: 'exa' };
 }
@@ -288,7 +290,7 @@ async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Prom
 
 export const webFetch: Tool = {
     name: 'web_fetch',
-    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.directMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Pages that refuse the request or render their text with JavaScript are read through Exa instead ("via": "exa"). Local and private network addresses are refused. Pages that refuse the request or render their text with JavaScript are read through Exa instead (\"via\": \"exa\"). Urls from web_search results open directly; any other url asks the user first. ${UNTRUSTED}`,
+    description: `Read up to ${MAX_URLS} web pages at once and get their main text with headings and list items kept and menus, footers, cookie banners and ads dropped. Pages are read with plain background requests, without opening any tab and without your cookies (at most ${MAX_PARALLEL_PAGES} at a time, ${WEB_TIMEOUTS.directMs / 1000} s and ${MAX_BODY_BYTES / 1024 / 1024} MB each); nothing on them is clicked or filled in. HTML pages, plain text, Markdown, JSON and CSV can be read; PDFs, images and other files cannot. Pages that refuse the request or render their text with JavaScript are read through Exa instead ("via": "exa"). Redirects are never followed: a page that redirects is read through Exa ("via": "exa") or reported as redirecting. Local and private network addresses and intranet names (single-label hosts, .local, .lan, .internal, .corp, nip.io and the like) are refused. Urls from web_search results open directly; any other url asks the user first. ${UNTRUSTED}`,
     inputSchema: {
         type: 'object',
         properties: {

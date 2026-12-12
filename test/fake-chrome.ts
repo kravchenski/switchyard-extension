@@ -47,6 +47,7 @@ export const fake = {
     command: (() => ({})) as CommandHandler,
     beforeUnload: new Set<number>(),
     history: new Map<number, { back: string[]; forward: string[] }>(),
+    redirects: new Map<string, string>(),
     nextTabId: 100,
     nextGroupId: 1,
 };
@@ -64,6 +65,7 @@ export function resetChrome() {
     fake.command = () => ({});
     fake.beforeUnload.clear();
     fake.history.clear();
+    fake.redirects.clear();
     fake.nextTabId = 100;
     fake.nextGroupId = 1;
 }
@@ -83,9 +85,13 @@ function tabOrThrow(tabId: number) {
     return tab;
 }
 
+function landing(url: string) {
+    return fake.redirects.get(url) ?? url;
+}
+
 function finishNavigation(tab: FakeTab, url: string) {
-    tab.url = url;
-    tab.title = new URL(url).host || url;
+    tab.url = landing(url);
+    tab.title = new URL(tab.url).host || tab.url;
     tab.status = 'loading';
     events.updated.fire(tab.id, { status: 'loading' }, { ...tab });
     tab.status = 'complete';
@@ -129,7 +135,8 @@ const chromeFake = {
             .map(tab => ({ ...tab })),
         create: async (props: { url?: string; active?: boolean; windowId?: number }) => {
             if (props.active !== false) for (const tab of fake.tabs.values()) tab.active = false;
-            const tab = addTab({ url: props.url ?? 'chrome://newtab/', title: props.url ? new URL(props.url).host : 'New Tab', active: props.active !== false, windowId: props.windowId ?? 1 });
+            const url = props.url ? landing(props.url) : 'chrome://newtab/';
+            const tab = addTab({ url, title: props.url ? new URL(url).host : 'New Tab', active: props.active !== false, windowId: props.windowId ?? 1 });
             return { ...tab };
         },
         update: async (tabId: number, props: { url?: string; active?: boolean }) => {
