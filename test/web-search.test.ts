@@ -64,6 +64,26 @@ describe('web_search', () => {
         expect(fake.created).toHaveLength(1);
     });
 
+    test('rests an engine that showed a captcha and goes straight to the next one on the following search', async () => {
+        fake.pages = {
+            'https://www.google.com/search': GOOGLE_CONSENT,
+            'https://html.duckduckgo.com/html/': DUCK_CHALLENGE,
+            'https://www.bing.com/search': '<ol id="b_results"><li class="b_algo"><h2><a href="https://bing.example/r">Bing result</a></h2><p>Bing snippet</p></li></ol>',
+        };
+        await registry.call('web_search', { query: 'tides' }, context());
+        const visited = () => [...fake.created, ...fake.updated].map(entry => new URL(entry.url!).hostname);
+        const before = visited().length;
+
+        const result = body(await registry.call('web_search', { query: 'currents' }, context()));
+
+        expect(result.engine).toBe('bing');
+        expect(visited().slice(before)).toEqual(['www.google.com', 'www.bing.com']);
+        expect(result.skipped).toEqual([
+            { engine: 'google', reason: 'consent page' },
+            { engine: 'duckduckgo', reason: 'resting after a captcha' },
+        ]);
+    });
+
     test('fails with every engine named when none answered', async () => {
         fake.pages = {
             'https://www.google.com/search': GOOGLE_CONSENT,
