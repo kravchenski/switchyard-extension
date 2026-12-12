@@ -34,6 +34,9 @@ const NAMED_KEYS: Record<string, Omit<KeyPress, 'modifiers'>> = {
     end: { key: 'End', code: 'End', keyCode: 35 },
     pageup: { key: 'PageUp', code: 'PageUp', keyCode: 33 },
     pagedown: { key: 'PageDown', code: 'PageDown', keyCode: 34 },
+    insert: { key: 'Insert', code: 'Insert', keyCode: 45 },
+    plus: { key: '+', code: 'Equal', keyCode: 187, text: '+' },
+    minus: { key: '-', code: 'Minus', keyCode: 189, text: '-' },
 };
 
 for (let index = 1; index <= 12; index++) {
@@ -49,19 +52,36 @@ function characterKey(char: string): Omit<KeyPress, 'modifiers'> {
     return { key: char, code: '', keyCode: 0, text: char };
 }
 
+function modifierBits(parts: string[], source: string) {
+    let modifiers = 0;
+    for (const part of parts) {
+        const bit = MODIFIERS[part.toLowerCase()];
+        if (bit === undefined) throw new Error(`Unknown modifier "${part}" in "${source}"`);
+        modifiers |= bit;
+    }
+    return modifiers;
+}
+
+/** Parses held modifiers such as "ctrl+shift" into CDP modifier bits. */
+export function parseModifiers(text: string) {
+    return modifierBits(text.split('+').map(part => part.trim()).filter(Boolean), text);
+}
+
+const ZOOM_KEYS = new Set(['+', '=', '-', '_', '0']);
+
+/** Control or Command with plus, minus or zero changes the page zoom, which breaks screenshot coordinates. */
+export function isZoomShortcut(press: KeyPress) {
+    return (press.modifiers & (MODIFIERS.control! | MODIFIERS.meta!)) !== 0 && ZOOM_KEYS.has(press.key);
+}
+
 /** Parses one combo such as "Enter", "Control+a" or "Shift+Tab". */
 export function parseKeyCombo(combo: string): KeyPress {
     const parts = combo.split('+').map(part => part.trim()).filter(Boolean);
     if (combo.endsWith('++')) parts.push('+');
     const name = parts.pop();
     if (!name) throw new Error(`Empty key combo "${combo}"`);
-    let modifiers = 0;
-    for (const part of parts) {
-        const bit = MODIFIERS[part.toLowerCase()];
-        if (bit === undefined) throw new Error(`Unknown modifier "${part}" in "${combo}"`);
-        modifiers |= bit;
-    }
-    const named = NAMED_KEYS[name.toLowerCase()];
+    const modifiers = modifierBits(parts, combo);
+    const named = NAMED_KEYS[name.toLowerCase().replace(/_/g, '')];
     if (!named && [...name].length !== 1) throw new Error(`Unknown key "${name}" in "${combo}"`);
     let press = named ?? characterKey(name);
     if (modifiers & MODIFIERS.shift! && press.text && /^[a-z]$/.test(press.text)) {
