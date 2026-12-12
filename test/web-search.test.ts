@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { pageDocument } from '../src/content/page-tree.ts';
-import { closeSearchTabOfGroup, webSearch } from '../src/tools/web.ts';
+import { closeSearchTabOfGroup, WEB_TIMEOUTS, webSearch } from '../src/tools/web.ts';
 import { BING_EMPTY, DUCK_CHALLENGE, GOOGLE_CONSENT, GOOGLE_RESULTS, GROUP, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 
@@ -124,4 +124,25 @@ test('a search that Google answers lists no skipped engines', async () => {
 
     expect(Object.keys(result)).toEqual(['engine', 'query', 'results']);
     expect(result.results).toHaveLength(3);
+});
+
+test('waits for the reused tab to reach the new search url instead of reading the previous results', async () => {
+    const results = (name: string) => `<div id="rso"><div class="g"><a href="https://${name}.example/"><h3>${name}</h3></a></div></div>`;
+    fake.pages = { 'https://www.google.com/search?q=tides': results('tides'), 'https://www.google.com/search?q=currents': results('currents') };
+    await registry.call('web_search', { query: 'tides' }, context());
+    fake.staleCompleteOnUpdate = true;
+
+    const second = body(await registry.call('web_search', { query: 'currents' }, context()));
+
+    expect(second.results.map((result: { title: string }) => result.title)).toEqual(['currents']);
+});
+
+test('reads whatever the search page shows once the load timeout passes', async () => {
+    WEB_TIMEOUTS.loadMs = 20;
+    fake.neverLoading = ['https://www.google.com/'];
+    fake.pages = { 'https://www.google.com/search': GOOGLE_RESULTS };
+
+    const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+
+    expect(result.engine).toBe('google');
 });

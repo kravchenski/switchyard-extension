@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { webFetch, webSearch } from '../src/tools/web.ts';
+import { WEB_TIMEOUTS, webFetch, webSearch } from '../src/tools/web.ts';
 import { GOOGLE_RESULTS, body, context, errorText, fake, installFakeBrowser } from './web-stub.ts';
 import { ToolRegistry } from '../src/tools/registry.ts';
 
@@ -105,4 +105,49 @@ test('shortens very long urls in the permission prompt and keeps text at the lim
 
     expect(fake.confirms[0]!.summary).toContain(`Open ${url.slice(0, 200)}… on https://long.example`);
     expect(page.text).toBe('x'.repeat(500));
+});
+
+test('returns the text loaded so far when a page is still loading after the timeout', async () => {
+    WEB_TIMEOUTS.loadMs = 20;
+    fake.neverLoading = ['https://slow.example/'];
+    fake.pages = { 'https://slow.example/': '<article><p>Early text that already arrived from the slow page.</p></article>' };
+
+    const [page] = body(await registry.call('web_fetch', { urls: ['https://slow.example/'] }, context()));
+
+    expect(page.text).toBe('Early text that already arrived from the slow page.');
+    expect(fake.tabs.size).toBe(0);
+});
+
+test('gives up on a page that does not answer and closes its tab', async () => {
+    WEB_TIMEOUTS.readMs = 20;
+    fake.hangingReads = ['https://stuck.example/'];
+
+    const [page] = body(await registry.call('web_fetch', { urls: ['https://stuck.example/'] }, context()));
+
+    expect(page.error).toBe('The page did not answer in time');
+    expect(fake.tabs.size).toBe(0);
+});
+
+test('opens nothing when the agent was already stopped', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const pages = body(await registry.call('web_fetch', { urls: ['https://a.example/', 'https://b.example/'] }, { ...context(), signal: controller.signal }));
+
+    expect(pages.map((page: { error?: string }) => page.error)).toEqual(['Stopped by the user', 'Stopped by the user']);
+    expect(fake.created).toEqual([]);
+});
+
+test('stopping keeps the pages already read, opens no more and closes the tabs it opened', async () => {
+    const controller = new AbortController();
+    const urls = ['a', 'b', 'c', 'd', 'e', 'f'].map(name => `https://${name}.example/`);
+    fake.pages = Object.fromEntries(urls.map(url => [url, `<article><p>Text of ${url}</p></article>`]));
+    fake.onRead = (url) => { if (url === 'https://e.example/') controller.abort(); };
+
+    const pages = body(await registry.call('web_fetch', { urls }, { ...context(), signal: controller.signal }));
+
+    expect(pages.slice(0, 4).map((page: { text: string }) => page.text)).toEqual(urls.slice(0, 4).map(url => `Text of ${url}`));
+    expect(pages[4]).toEqual({ url: 'https://e.example/', title: '', text: '', error: 'Stopped by the user' });
+    expect(pages[5].error).toBe('Stopped by the user');
+    expect(fake.tabs.size).toBe(0);
 });

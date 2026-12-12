@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect } from 'bun:test';
+import { WEB_TIMEOUTS } from '../src/tools/web.ts';
 import type { ConfirmRequest, ToolContext, ToolResult } from '../src/tools/registry.ts';
 import { parseHtml } from './html.ts';
 
@@ -28,14 +29,24 @@ interface FakeBrowser {
     confirms: ConfirmRequest[];
     approve: boolean;
     closedWhileLoading: string[];
+    neverLoading: string[];
+    hangingReads: string[];
+    staleCompleteOnUpdate: boolean;
+    onRead?: (url: string) => void;
     openMax: number;
 }
 
-export const fake: FakeBrowser = {
-    tabs: new Map(), pages: {}, created: [], updated: [], removed: [], grouped: [], injected: [], confirms: [], approve: true, openMax: 0, closedWhileLoading: [],
-};
+function freshBrowser(): FakeBrowser {
+    return {
+        tabs: new Map(), pages: {}, created: [], updated: [], removed: [], grouped: [], injected: [], confirms: [], approve: true, openMax: 0,
+        closedWhileLoading: [], neverLoading: [], hangingReads: [], staleCompleteOnUpdate: false, onRead: undefined,
+    };
+}
+
+export const fake: FakeBrowser = freshBrowser();
 
 const originalChrome = globalThis.chrome;
+const defaultTimeouts = { ...WEB_TIMEOUTS };
 
 function event() {
     const listeners = new Set<Listener>();
@@ -76,7 +87,7 @@ export function errorText(result: ToolResult) {
 
 export function installFakeBrowser() {
     beforeEach(() => {
-        Object.assign(fake, { tabs: new Map(), pages: {}, created: [], updated: [], removed: [], grouped: [], injected: [], confirms: [], approve: true, openMax: 0, closedWhileLoading: [] });
+        Object.assign(fake, freshBrowser());
         let nextId = 100;
         let openNow = 0;
         const store: Record<string, unknown> = {};
@@ -88,6 +99,7 @@ export function installFakeBrowser() {
                 setTimeout(() => void chrome.tabs.remove(tab.id), 1);
                 return;
             }
+            if (fake.neverLoading.some(prefix => tab.url?.startsWith(prefix))) return;
             setTimeout(() => {
                 tab.status = 'complete';
                 onUpdated.emit(tab.id, { status: 'complete' }, tab);
@@ -114,6 +126,14 @@ export function installFakeBrowser() {
                     const tab = fake.tabs.get(tabId);
                     if (!tab) throw new Error(`No tab with id: ${tabId}`);
                     fake.updated.push({ tabId, url });
+                    if (fake.staleCompleteOnUpdate) {
+                        setTimeout(() => onUpdated.emit(tab.id, { status: 'complete' }, tab), 0);
+                        setTimeout(() => {
+                            tab.url = url;
+                            load(tab);
+                        }, 3);
+                        return { ...tab };
+                    }
                     tab.url = url;
                     load(tab);
                     return { ...tab };
@@ -151,15 +171,18 @@ export function installFakeBrowser() {
             scripting: {
                 executeScript: async ({ target, func }: { target: { tabId: number }; func: unknown }) => {
                     fake.injected.push(func);
-                    const tab = fake.tabs.get(target.tabId)!;
+                    const url = fake.tabs.get(target.tabId)!.url ?? '';
+                    fake.onRead?.(url);
+                    if (fake.hangingReads.some(prefix => url.startsWith(prefix))) await new Promise(() => undefined);
                     await new Promise(resolve => setTimeout(resolve, 5));
-                    return [{ result: parseHtml(pageFor(tab.url ?? ''), tab.url) }];
+                    return [{ result: parseHtml(pageFor(url), url) }];
                 },
             },
         } as unknown as typeof chrome;
     });
 
     afterEach(() => {
+        Object.assign(WEB_TIMEOUTS, defaultTimeouts);
         globalThis.chrome = originalChrome;
     });
 }
