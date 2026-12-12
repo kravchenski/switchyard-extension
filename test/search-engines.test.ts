@@ -232,3 +232,8 @@ describe('edge cases', () => {
         expect(engine('bing').parse(page)).toEqual({ results: [] });
     });
 });
+
+test('Google keeps a lone result', () => {
+    const page = parseHtml('<div id="rso"><div class="g"><a href="https://lone.example/"><h3>Lone</h3></a></div></div>', 'https://www.google.com/search?q=lone');
+    expect(engine('google').parse(page)).toEqual({ results: [{ title: 'Lone', url: 'https://lone.example/', snippet: '', site: 'lone.example' }] });
+});

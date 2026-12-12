@@ -140,8 +140,9 @@ function topBlocks(scope: PageNode) {
     let current = scope;
     for (;;) {
         const elements = current.children.filter(isNode);
-        if (elements.length !== 1) return elements;
-        current = elements[0]!;
+        const only = elements.length === 1 ? elements[0]! : undefined;
+        if (!only || only.tag === 'a' || classes(only).some(name => GOOGLE_BLOCKS.has(name))) return elements;
+        current = only;
     }
 }
 
