@@ -36,7 +36,7 @@ export async function leaveAndLoad(tab: WorkTab, start: () => Promise<unknown>, 
         const quiet = new Promise<Outcome>(resolve => { timer = setTimeout(() => resolve('quiet'), START_TIMEOUT_MS); });
         const outcome = await Promise.race([dialog, started, quiet]);
         if (outcome === 'dialog') {
-            const leave = force && await confirmLeaving(tab, context);
+            const leave = force && await confirmLeaving(tab, context) !== false;
             await cdp(tab.id, 'Page.handleJavaScriptDialog', { accept: leave });
             if (force && !leave) throw new ToolError('The user did not allow leaving this page, which would discard its unsaved changes. The page was left as it is.');
             if (!force) throw new ToolError('The page asked to confirm leaving it, which would discard unsaved changes. Navigation was cancelled; call navigate again with force: true to leave anyway.');

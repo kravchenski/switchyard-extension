@@ -79,3 +79,12 @@ test('needs tabId, ref and value', async () => {
         expect((await registry.call('form_input', args, context)).isError).toBe(true);
     }
 });
+
+test('a site allowed automatically for a coding agent is not saved as approved by the user', async () => {
+    fake.local.settings = { askBeforeActing: true };
+    const automatic: ToolContext = { source: 'bridge', confirm: async () => 'auto' };
+    expect((await registry.call('form_input', { tabId: tab.id, ref: 'ref_3', value: 'Portugal' }, automatic)).isError).toBeUndefined();
+    expect(fake.session.approvedOrigins ?? []).toEqual([]);
+    await registry.call('form_input', { tabId: tab.id, ref: 'ref_3', value: 'Spain' }, context);
+    expect(asked.map(request => request.origin)).toEqual(['https://forms.example']);
+});

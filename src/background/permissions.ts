@@ -1,4 +1,4 @@
-import { ToolError, type ConfirmRequest, type ToolContext } from '../tools/registry.ts';
+import { ToolError, type Confirmation, type ConfirmRequest, type ToolContext } from '../tools/registry.ts';
 import { loadSettings } from '../shared/settings.ts';
 import { isScriptable, originOf } from './session.ts';
 
@@ -26,6 +26,15 @@ export function bridgeDecision(request: Pick<ConfirmRequest, 'sensitive'>, state
     return 'refuse';
 }
 
+/** Coding agents get the panel's prompt when it is open; otherwise the bridge auto-approve setting decides. */
+export async function confirmForBridge(request: ConfirmRequest, state: { panelOpen: boolean; autoApprove: boolean }, ask: (request: ConfirmRequest) => Promise<boolean>): Promise<Confirmation> {
+    const decision = bridgeDecision(request, state);
+    if (decision === 'ask') return ask(request);
+    if (decision === 'allow') return 'auto';
+    if (request.sensitive) throw new ToolError(`${request.summary}: needs approval. Ask the user to open the Switchyard side panel in Chrome.`);
+    throw new ToolError(`${request.summary}: needs approval. Ask the user to open the Switchyard side panel in Chrome, or to allow agents to act without asking in the extension settings.`);
+}
+
 export function ensureSiteAllowed(tab: chrome.tabs.Tab, tool: string, summary: string, context: ToolContext) {
     return ensureUrlAllowed(tab.url, tool, summary, context);
 }
@@ -46,6 +55,7 @@ export async function ensureOriginAllowed(origin: string, tool: string, question
     if (approved.includes(origin)) return;
     const ok = await context.confirm({ tool, summary: question, origin });
     if (!ok) throw new ToolError(`The user did not allow acting on ${origin}`);
+    if (ok === 'auto') return;
     await chrome.storage.session.set({ [STORAGE_KEY]: [...approved, origin] });
 }
 

@@ -15,7 +15,7 @@ import { addAttachments, attachmentNames, clearAttachments, onFileCreated } from
 import { BridgeClient } from './bridge.ts';
 import { chatStream, listModels } from './gateway.ts';
 import { addPanel, confirmInPanel, hasPanel, postToPanels, resolveConfirm } from './panel.ts';
-import { bridgeDecision } from './permissions.ts';
+import { confirmForBridge } from './permissions.ts';
 import { setPanelRunning, watchTabs } from './presence.ts';
 import { sessionTab } from './session.ts';
 
@@ -42,13 +42,8 @@ async function askInPanel(request: AskRequest, signal?: AbortSignal) {
 
 const panelContext: ToolContext = { source: 'panel', confirm: confirmInPanel, ask: askInPanel };
 
-/** Coding agents get the panel's prompt when it is open; otherwise the bridge auto-approve setting decides. */
-async function confirmForBridge(request: ConfirmRequest) {
-    const decision = bridgeDecision(request, { panelOpen: hasPanel(), autoApprove: settings.bridgeAutoApprove });
-    if (decision === 'ask') return confirmInPanel(request);
-    if (decision === 'allow') return true;
-    if (request.sensitive) throw new ToolError(`${request.summary}: needs approval. Ask the user to open the Switchyard side panel in Chrome.`);
-    throw new ToolError(`${request.summary}: needs approval. Ask the user to open the Switchyard side panel in Chrome, or to allow agents to act without asking in the extension settings.`);
+function bridgeConfirm(request: ConfirmRequest) {
+    return confirmForBridge(request, { panelOpen: hasPanel(), autoApprove: settings.bridgeAutoApprove }, confirmInPanel);
 }
 
 const transcript: AgentEvent[] = [];
@@ -74,7 +69,7 @@ const bridge = new BridgeClient({
         definitions: () => tools.definitions().filter(tool => tool.name !== askUser.name),
         call: (name, args, context) => tools.call(name, args, context),
     },
-    context: { source: 'bridge', confirm: confirmForBridge },
+    context: { source: 'bridge', confirm: bridgeConfirm },
     onStatus: (status: BridgeStatus) => postToPanels({ type: 'bridge', status }),
     onCallStart: (id, name, args) => record({ type: 'tool-start', id: `bridge-${id}`, name, args: JSON.stringify(args), source: 'bridge' }),
     onCallEnd: (id, result) => record(toolEndEvent(`bridge-${id}`, result)),
