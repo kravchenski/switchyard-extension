@@ -12,7 +12,8 @@
         "dev": "bun run scripts/build.ts --watch",
         "typecheck": "tsc --noEmit -p .",
         "test": "bun test ./test",
-        "ci": "bun run typecheck && bun run test && bun run build"
+        "ci": "bun run typecheck && bun run test && bun run build",
+        "shoot": "bun run scripts/shoot.ts"
     },
     "devDependencies": {
         "@types/bun": "^1.4.2",
