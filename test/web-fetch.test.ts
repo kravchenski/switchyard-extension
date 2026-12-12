@@ -219,6 +219,17 @@ describe('web_fetch', () => {
         expect(backslash!.origin).toBe('https://evil.example');
     });
 
+    test('does not keep a url that auto-approve allowed for a coding agent', async () => {
+        fake.pages = { 'https://other.example/': article('Other') };
+        fake.approve = 'auto';
+        await fetchPages(['https://other.example/page']);
+        fake.approve = false;
+        const [page] = await fetchPages(['https://other.example/page']);
+
+        expect(fake.confirms).toHaveLength(2);
+        expect(page.error).toBe('The user did not allow reading https://other.example/page');
+    });
+
     test('reads an allowed url again in the same session without asking', async () => {
         fake.pages = { 'https://other.example/': article('Other') };
 

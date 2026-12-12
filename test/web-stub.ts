@@ -42,7 +42,7 @@ interface FakeBrowser {
     inFlight: number;
     maxInFlight: number;
     confirms: ConfirmRequest[];
-    approve: boolean;
+    approve: boolean | 'auto';
     dns: Record<string, string[] | 'fail' | 'hang'>;
     lookups: string[];
 }

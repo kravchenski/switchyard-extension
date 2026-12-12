@@ -104,8 +104,9 @@ async function ensureFetchAllowed(target: string, context: ToolContext) {
     if (await isSearchResultUrl(target) || !(await loadSettings()).askBeforeActing || await isRemembered(FETCH_APPROVALS_KEY, target)) return;
     const url = new URL(target);
     const summary = `Read a page no search returned? Everything in its address, the query too, goes to its site: ${url.href}\nSite: ${url.hostname}`;
-    if (!(await context.confirm({ tool: 'web_fetch', summary, origin: url.origin }))) throw new ToolError(`The user did not allow reading ${target}`);
-    await rememberUrls(FETCH_APPROVALS_KEY, [target]);
+    const allowed = await context.confirm({ tool: 'web_fetch', summary, origin: url.origin });
+    if (!allowed) throw new ToolError(`The user did not allow reading ${target}`);
+    if (allowed !== 'auto') await rememberUrls(FETCH_APPROVALS_KEY, [target]);
 }
 
 function searchWith(engine: Engine, request: SearchRequest, stop: AbortSignal | undefined): Promise<ParsedPage> {
