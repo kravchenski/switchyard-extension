@@ -180,3 +180,18 @@ test('keeps the space between words that markup splits into separate nodes', () 
     expect(text).toContain('# Bun is a fast JavaScript runtime');
     expect(text).toContain('Use bun install or bun test in an existing');
 });
+
+test('drops dropdown menus that a stylesheet would hide, such as a language list inside main', () => {
+    const page = parseHtml(`
+        <main>
+          <h1>Tide</h1>
+          <div id="p-lang-btn" class="vector-dropdown mw-portlet-lang"><div class="vector-dropdown-content"><ul><li><a href="https://af.example/">Afrikaans</a></li><li><a href="https://de.example/">Deutsch</a></li></ul></div></div>
+          ${longParagraph('The tide')}
+        </main>
+    `, 'https://wiki.example/Tide');
+
+    const article = extractArticle(page);
+
+    expect(article.text).not.toContain('Afrikaans');
+    expect(article.text).toContain('The tide is explained here');
+});

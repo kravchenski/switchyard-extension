@@ -11,7 +11,7 @@ export interface Article {
 
 const DROPPED_TAGS = new Set(['nav', 'aside', 'footer', 'form', 'dialog', 'menu', 'option']);
 const DROPPED_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'complementary', 'dialog', 'alertdialog', 'search', 'menu', 'menubar', 'toolbar']);
-const NOISE = new Set(['cookie', 'cookies', 'consent', 'gdpr', 'banner', 'ad', 'ads', 'advert', 'advertisement', 'sponsor', 'sponsored', 'promo', 'newsletter', 'subscribe', 'share', 'sharing', 'social', 'related', 'recommended', 'comments', 'popup', 'modal', 'overlay', 'sidebar', 'breadcrumb', 'breadcrumbs', 'nav', 'navbar', 'menu', 'footer', 'masthead', 'outbrain', 'taboola', 'toolbar', 'sr', 'skip']);
+const NOISE = new Set(['cookie', 'cookies', 'consent', 'gdpr', 'banner', 'ad', 'ads', 'advert', 'advertisement', 'sponsor', 'sponsored', 'promo', 'newsletter', 'subscribe', 'share', 'sharing', 'social', 'related', 'recommended', 'comments', 'popup', 'modal', 'overlay', 'sidebar', 'breadcrumb', 'breadcrumbs', 'nav', 'navbar', 'menu', 'footer', 'masthead', 'outbrain', 'taboola', 'toolbar', 'sr', 'skip', 'dropdown']);
 const KEEP = new Set(['article', 'body', 'content', 'main', 'post', 'entry', 'story', 'text', 'prose']);
 const BLOCKS = new Set(['address', 'article', 'blockquote', 'br', 'dd', 'details', 'div', 'dl', 'dt', 'figcaption', 'figure', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'ol', 'p', 'pre', 'section', 'summary', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul']);
 const PARAGRAPHS = new Set(['p', 'pre', 'td', 'blockquote', 'dd']);
