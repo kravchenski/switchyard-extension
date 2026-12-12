@@ -37,7 +37,6 @@ describe('web_search', () => {
         expect(url.searchParams.get('q')).toBe('tides site:example');
         expect(url.searchParams.get('tbs')).toBe('qdr:w');
         expect(fake.confirms).toEqual([]);
-        expect(fake.tabCalls).toEqual([]);
     });
 
     test('falls through a consent page and a challenge without interacting and says which engine answered', async () => {
@@ -56,7 +55,6 @@ describe('web_search', () => {
         ]);
         expect(result.results).toEqual([{ title: 'Bing result', url: 'https://bing.example/r', snippet: 'Bing snippet', site: 'bing.example' }]);
         expect(hosts()).toEqual(['www.google.com', 'html.duckduckgo.com', 'www.bing.com']);
-        expect(fake.tabCalls).toEqual([]);
     });
 
     test('posts the DuckDuckGo form with the query, site and recency', async () => {

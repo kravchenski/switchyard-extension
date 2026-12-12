@@ -15,6 +15,7 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal) {
 }
 
 export async function withDeadline<T>(ms: number, stop: AbortSignal | undefined, timeoutMessage: string, work: (signal: AbortSignal) => Promise<T>) {
+    if (stop?.aborted) throw new ToolError(STOPPED);
     const timeout = AbortSignal.timeout(ms);
     const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
     try {
@@ -57,4 +58,46 @@ export async function readText(response: Response, maxBytes = MAX_BODY_BYTES) {
 
 export function mediaType(response: Response) {
     return (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+}
+
+const LOCAL_NAME = /(^|\.)localhost\.?$/i;
+
+function privateIpv4([a, b]: number[]) {
+    if (a === undefined || b === undefined) return false;
+    return a === 0 || a === 10 || a === 127
+        || (a === 169 && b === 254)
+        || (a === 172 && b >= 16 && b <= 31)
+        || (a === 192 && b === 168)
+        || (a === 100 && b >= 64 && b <= 127);
+}
+
+function ipv4Parts(host: string) {
+    const match = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+    return match ? match.slice(1).map(Number) : undefined;
+}
+
+function ipv6Groups(host: string) {
+    if (!host.startsWith('[') || !host.endsWith(']')) return undefined;
+    const [head, tail] = host.slice(1, -1).split('::');
+    const groups = (part: string | undefined) => (part ? part.split(':').map(group => parseInt(group, 16)) : []);
+    const [left, right] = [groups(head), groups(tail)];
+    if (tail === undefined) return left;
+    return [...left, ...Array<number>(8 - left.length - right.length).fill(0), ...right];
+}
+
+function privateIpv6(groups: number[]) {
+    const [first = 0, , , , , sixth = 0, seventh = 0, last = 0] = groups;
+    const zeroPrefix = (length: number) => groups.slice(0, length).every(group => group === 0);
+    if (zeroPrefix(7) && last <= 1) return true;
+    if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80) return true;
+    return zeroPrefix(5) && sixth === 0xffff && privateIpv4([seventh >> 8, seventh & 0xff]);
+}
+
+export function isPrivateAddress(url: string) {
+    const host = new URL(url).hostname;
+    if (LOCAL_NAME.test(host)) return true;
+    const ipv4 = ipv4Parts(host);
+    if (ipv4) return privateIpv4(ipv4);
+    const ipv6 = ipv6Groups(host);
+    return !!ipv6 && privateIpv6(ipv6);
 }
