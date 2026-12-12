@@ -1,6 +1,7 @@
 import { pageText, snapshotPage } from '../content/snapshot.ts';
 import { runInTab } from '../background/scripting.ts';
 import { workTab } from '../background/session.ts';
+import { ensureReadAllowed } from '../background/permissions.ts';
 import { completeChat } from '../background/gateway.ts';
 import { loadSettings } from '../shared/settings.ts';
 import { applyModelOrder, rankCandidates, type RankedMatch } from './find-rank.ts';
@@ -30,6 +31,7 @@ export const readPage: Tool = {
     },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
+        await ensureReadAllowed(tab, 'read_page', context);
         const rootRef = args.ref_id as string | undefined;
         const snapshot = await runInTab(tab, snapshotPage, {
             mode: (args.filter as 'interactive' | 'all' | undefined) ?? 'all',
@@ -95,6 +97,7 @@ export const find: Tool = {
     },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
+        await ensureReadAllowed(tab, 'find', context);
         const query = args.query as string;
         const snapshot = await runInTab(tab, snapshotPage, { mode: 'interactive', maxChars: 0, candidates: true });
         const ranked = rankCandidates(query, snapshot.candidates ?? []);
@@ -114,6 +117,7 @@ export const getPageText: Tool = {
     inputSchema: { type: 'object', properties: { tabId, max_chars: maxChars }, required: ['tabId'] },
     async run(args, context) {
         const tab = await workTab(args.tabId as number, context);
+        await ensureReadAllowed(tab, 'get_page_text', context);
         const page = await runInTab(tab, pageText, (args.max_chars as number | undefined) ?? DEFAULT_MAX_CHARS);
         const cut = page.totalChars > page.text.length ? `\n\n[Truncated: showing ${page.text.length} of ${page.totalChars} characters.]` : '';
         return text(`${header(page, tab.id)}\n\n${page.text}${cut}`);

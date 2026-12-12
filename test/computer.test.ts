@@ -1,7 +1,7 @@
 import { addTab, commandsOf, fake, resetChrome } from './fake-chrome.ts';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
-import { locateRef } from '../src/content/snapshot.ts';
+import { locateRef, snapshotPage } from '../src/content/snapshot.ts';
 import { computer } from '../src/tools/computer.ts';
 import { ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
 
@@ -133,6 +133,33 @@ test('declining site approval sends no input', async () => {
     ];
     expect(results.every(result => result.isError)).toBe(true);
     expect(fake.commands.filter(command => command.method.startsWith('Input.'))).toEqual([]);
+});
+
+test('declining site approval reads no pixels and does not scroll or hover', async () => {
+    fake.local.settings = { askBeforeActing: true };
+    approve = false;
+    const actions = [
+        { action: 'screenshot' },
+        { action: 'zoom', region: [0, 0, 10, 10] },
+        { action: 'scroll', scroll_direction: 'down' },
+        { action: 'scroll_to', ref: 'ref_5' },
+        { action: 'hover', ref: 'ref_5' },
+        { action: 'left_click', ref: 'ref_9' },
+    ];
+    for (const args of actions) {
+        expect((await registry.call('computer', { tabId: tab.id, ...args }, context)).isError).toBe(true);
+    }
+    expect(asked.map(request => request.origin)).toEqual(Array(actions.length).fill('https://shop.example'));
+    expect(fake.commands.filter(command => command.method.startsWith('Input.') || command.method === 'Page.captureScreenshot')).toEqual([]);
+    expect(fake.injections.filter(injection => injection.func === locateRef || injection.func === snapshotPage)).toEqual([]);
+});
+
+test('a screenshot after approval asks once for the site', async () => {
+    fake.local.settings = { askBeforeActing: true };
+    await run({ action: 'screenshot' });
+    await run({ action: 'zoom', region: [0, 0, 10, 10] });
+    expect(asked).toHaveLength(1);
+    expect(commandsOf('Page.captureScreenshot')).toHaveLength(2);
 });
 
 test('input is refused on pages that are not http or https', async () => {
