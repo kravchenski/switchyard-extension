@@ -134,7 +134,7 @@ describe('a navigation that lands on another site', () => {
         const result = await registry.call('navigate', { url: 'https://login.example/', tabId: tab.id }, context);
         expect(result.isError).toBe(true);
         expect(asked[2]).toMatchObject({ tool: 'navigate', origin: 'https://intranet.example' });
-        expect(asked[2]!.summary).toBe('https://login.example/ redirected to https://intranet.example/home. Stay on https://intranet.example?');
+        expect(asked[2]!.summary).toBe('https://login.example/ redirected to https://intranet.example/home. Allow Switchyard to read and act on https://intranet.example?');
         expect(fake.tabs.get(tab.id)!.url).toBe('https://start.example/next');
     });
 

@@ -29,7 +29,7 @@ async function allowLanding(requested: string, tabId: number, tool: string, cont
     if (originOf(landed.url) === originOf(requested)) return;
     try {
         const origin = webOrigin(landed.url);
-        await ensureOriginAllowed(origin, tool, `${shortUrl(requested)} redirected to ${shortUrl(landed.url ?? origin)}. Stay on ${origin}?`, context);
+        await ensureOriginAllowed(origin, tool, `${shortUrl(requested)} redirected to ${shortUrl(landed.url ?? origin)}. Allow Switchyard to read and act on ${origin}?`, context);
     } catch (error) {
         await leave();
         throw error;
