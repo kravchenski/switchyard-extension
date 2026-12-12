@@ -1,10 +1,10 @@
-import { isIpAddress } from './http.ts';
+import { isIpAddress, PUBLIC_ONLY, type PublicRequestInit } from './http.ts';
 
 const DOH_URL = 'https://cloudflare-dns.com/dns-query';
 const NOERROR = 0;
 const NXDOMAIN = 3;
 
-type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type Fetcher = (input: RequestInfo | URL, init?: PublicRequestInit) => Promise<Response>;
 
 interface DohAnswer {
     Status?: number;
@@ -13,7 +13,7 @@ interface DohAnswer {
 
 async function query(host: string, type: 'A' | 'AAAA', fetcher: Fetcher, signal: AbortSignal | undefined) {
     const url = `${DOH_URL}?${new URLSearchParams({ name: host, type })}`;
-    const response = await fetcher(url, { credentials: 'omit', headers: { accept: 'application/dns-json' }, signal });
+    const response = await fetcher(url, { ...PUBLIC_ONLY, credentials: 'omit', headers: { accept: 'application/dns-json' }, signal });
     if (!response.ok) throw new Error(`The DNS lookup answered HTTP ${response.status}`);
     const answer = await response.json() as DohAnswer;
     if (answer.Status === NXDOMAIN) return [];

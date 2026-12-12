@@ -1,18 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { resolveHost } from '../src/tools/dns.ts';
+import type { PublicRequestInit } from '../src/tools/http.ts';
 
 interface Query {
     url: string;
     accept: string | null;
     credentials?: RequestCredentials;
     signal?: AbortSignal | null;
+    targetAddressSpace?: string;
 }
 
 function dohServer(answers: Record<string, unknown>, status = 200) {
     const queries: Query[] = [];
-    const fetcher = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const fetcher = async (input: RequestInfo | URL, init: PublicRequestInit = {}) => {
         const url = String(input);
-        queries.push({ url, accept: new Headers(init.headers).get('accept'), credentials: init.credentials, signal: init.signal });
+        queries.push({ url, accept: new Headers(init.headers).get('accept'), credentials: init.credentials, signal: init.signal, targetAddressSpace: init.targetAddressSpace });
         const type = new URL(url).searchParams.get('type') ?? '';
         return new Response(JSON.stringify(answers[type] ?? { Status: 0 }), { status });
     };
@@ -34,7 +36,7 @@ describe('DNS over HTTPS', () => {
             'https://cloudflare-dns.com/dns-query?name=intra.example.com&type=A',
             'https://cloudflare-dns.com/dns-query?name=intra.example.com&type=AAAA',
         ]);
-        expect(server.queries.every(query => query.accept === 'application/dns-json' && query.credentials === 'omit' && query.signal === signal)).toBe(true);
+        expect(server.queries.every(query => query.accept === 'application/dns-json' && query.credentials === 'omit' && query.signal === signal && query.targetAddressSpace === 'public')).toBe(true);
     });
 
     test('follows a CNAME chain to the addresses at its end and skips the names', async () => {
