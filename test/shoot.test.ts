@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chromeStub } from '../scripts/shoot.ts';
+import { chromeStub, extensionId } from '../scripts/shoot.ts';
 
 afterEach(() => {
     delete (globalThis as any).chrome;
@@ -24,4 +24,9 @@ test('leaves the empty panel without a transcript or prompt', async () => {
     await Bun.sleep(5);
     expect(received.find(message => message.type === 'transcript').events).toEqual([]);
     expect(received.some(message => message.type === 'confirm')).toBe(false);
+});
+
+test('names the extension by the id Chrome derives from the manifest key', async () => {
+    const id = await extensionId();
+    expect(id).toMatch(/^[a-p]{32}$/);
 });

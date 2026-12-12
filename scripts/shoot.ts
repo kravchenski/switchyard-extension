@@ -6,12 +6,19 @@ type Shot = { page: 'sidepanel' | 'options'; scene: Scene; width: number; height
 type Scene = 'empty' | 'chat' | 'confirm';
 
 const DIST = resolve('dist');
+
+export async function extensionId(manifestPath = 'static/manifest.json') {
+    const { key } = JSON.parse(await readFile(manifestPath, 'utf8')) as { key?: string };
+    if (!key) return 'switchyard-shoot';
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', Buffer.from(key, 'base64')));
+    return [...digest.slice(0, 16)].map(byte => String.fromCharCode(97 + (byte >> 4)) + String.fromCharCode(97 + (byte & 15))).join('');
+}
 const SCENES: Shot[] = [
     { page: 'sidepanel', scene: 'empty', width: 400, height: 760 },
     { page: 'sidepanel', scene: 'chat', width: 400, height: 760 },
     { page: 'sidepanel', scene: 'confirm', width: 400, height: 760 },
     { page: 'sidepanel', scene: 'chat', width: 720, height: 760 },
-    { page: 'options', scene: 'empty', width: 900, height: 900 },
+    { page: 'options', scene: 'empty', width: 900, height: 1200 },
 ];
 
 const CHAT_EVENTS = [
@@ -24,7 +31,7 @@ const CHAT_EVENTS = [
     { type: 'question', id: 'q1', question: 'Should I book LOT 431?', options: ['Yes, book it', 'No, keep looking'], multiSelect: false },
 ];
 
-export function chromeStub(scene: Scene) {
+export function chromeStub(scene: Scene, id = 'switchyard-shoot') {
     const events = scene === 'empty' ? [] : CHAT_EVENTS;
     const confirm = scene === 'confirm' ? { type: 'confirm', id: 'c1', request: { tool: 'click', summary: 'Allow Switchyard to click and type on www.example.com?', origin: 'https://www.example.com' } } : null;
     return `(() => {
@@ -44,7 +51,7 @@ export function chromeStub(scene: Scene) {
   const settings = { gatewayUrl: 'http://127.0.0.1:3260', apiKey: '', model: 'agent', askBeforeActing: true, bridgeEnabled: true, bridgeAutoApprove: false };
   globalThis.chrome = {
     runtime: {
-      id: 'switchyard-shoot',
+      id: ${JSON.stringify(id)},
       connect: () => port,
       openOptionsPage: () => {},
       sendMessage: async (m) => m.type === 'bridge-status' ? { enabled: true, connected: true } : { models: messages[1].models },
@@ -56,12 +63,13 @@ export function chromeStub(scene: Scene) {
 }
 
 async function serve(scene: Scene) {
+    const id = await extensionId();
     return Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
         async fetch(request) {
             const name = new URL(request.url).pathname.slice(1) || 'sidepanel.html';
-            if (name === 'chrome-stub.js') return new Response(chromeStub(scene), { headers: { 'content-type': 'text/javascript' } });
+            if (name === 'chrome-stub.js') return new Response(chromeStub(scene, id), { headers: { 'content-type': 'text/javascript' } });
             const path = resolve(DIST, name);
             if (!path.startsWith(DIST)) return new Response('', { status: 404 });
             const file = Bun.file(path);
