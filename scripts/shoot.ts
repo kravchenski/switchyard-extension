@@ -25,8 +25,13 @@ const CHAT_EVENTS = [
     { type: 'user', text: 'Find the cheapest flight from Warsaw to Lisbon next Friday and put it in a table.', files: ['brief.pdf'] },
     { type: 'tool-start', id: 't1', name: 'navigate', args: '{"url":"https://www.example.com/flights"}' },
     { type: 'tool-end', id: 't1', text: 'Opened example.com/flights', images: [], isError: false },
+    { type: 'tool-start', id: 't3', name: 'find', args: '{"query":"departure date field"}' },
+    { type: 'tool-end', id: 't3', text: 'ref_12 Departure date', images: [], isError: false },
     { type: 'tool-start', id: 't2', name: 'click', args: '{"ref":"e42"}' },
     { type: 'tool-end', id: 't2', text: 'Element e42 is covered by a cookie banner', images: [], isError: true },
+    { type: 'assistant', text: 'A cookie banner covers the form, so I will read the results page instead.' },
+    { type: 'tool-start', id: 't4', name: 'get_page_text', args: '{}' },
+    { type: 'tool-end', id: 't4', text: 'LOT 431 07:05 189 EUR', images: [], isError: false },
     { type: 'assistant', text: 'The cheapest option is **LOT 431** at 07:05.\n\n| Flight | Departs | Price |\n| --- | --- | --- |\n| LOT 431 | 07:05 | 189 EUR |\n| TAP 1243 | 12:40 | 214 EUR |\n\nSee `example.com/flights` for the full list.' },
     { type: 'question', id: 'q1', question: 'Should I book LOT 431?', options: ['Yes, book it', 'No, keep looking'], multiSelect: false },
 ];
