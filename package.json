@@ -1,6 +1,6 @@
 {
     "name": "switchyard-extension",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "Chrome extension that lets Switchyard models and coding agents drive the browser",
     "author": "kravchenski",
     "license": "MIT",
