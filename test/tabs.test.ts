@@ -1,7 +1,7 @@
 import { addTab, fake, resetChrome } from './fake-chrome.ts';
-import { beforeEach, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { endPresence } from '../src/background/presence.ts';
-import { TAB_TOOLS } from '../src/tools/tabs.ts';
+import { TAB_TOOLS, tabLine } from '../src/tools/tabs.ts';
 import { ToolRegistry, type ConfirmRequest, type ToolContext, type ToolResult } from '../src/tools/registry.ts';
 
 const registry = new ToolRegistry().register(...TAB_TOOLS);
@@ -131,4 +131,73 @@ test('a tab the user closed by hand no longer counts toward the limit', async ()
     const next = await registry.call('tabs_create', {}, context);
 
     expect(next.isError).toBeFalsy();
+});
+
+describe('tabs on sites that are not approved', () => {
+    const NOTE = 'not approved yet; reading it will ask';
+
+    beforeEach(() => {
+        fake.local.settings = { askBeforeActing: true };
+        fake.session.approvedOrigins = ['https://shop.example'];
+    });
+
+    async function tabThatWandered() {
+        const created = body(await registry.call('tabs_create', { url: 'https://shop.example/cart' }, context));
+        Object.assign(fake.tabs.get(created.tabId)!, { url: 'https://bank.example/account?id=42', title: 'Account 42 balance' });
+        return created.tabId as number;
+    }
+
+    test('tabs_context shows only the id and origin of a tab on a site that is not approved', async () => {
+        const wandered = await tabThatWandered();
+        const approved = body(await registry.call('tabs_create', { url: 'https://shop.example/item' }, context)).tabId;
+
+        const result = body(await registry.call('tabs_context', {}, context));
+
+        expect(result.tabs).toEqual([
+            { tabId: wandered, origin: 'https://bank.example', active: false, note: NOTE },
+            { tabId: approved, title: 'shop.example', url: 'https://shop.example/item', active: true },
+        ]);
+    });
+
+    test('tabs_context shows every tab in full when asking before acting is off', async () => {
+        const wandered = await tabThatWandered();
+        fake.local.settings = { askBeforeActing: false };
+
+        expect(body(await registry.call('tabs_context', {}, context)).tabs).toEqual([
+            { tabId: wandered, title: 'Account 42 balance', url: 'https://bank.example/account?id=42', active: true },
+        ]);
+    });
+
+    test('a blank tab shows its scheme only', async () => {
+        const created = body(await registry.call('tabs_create', {}, context));
+
+        expect(created).toEqual({ tabId: created.tabId, origin: 'chrome://newtab', active: true, note: 'not an http or https page; Switchyard does not read it' });
+    });
+
+    test('tabs_close names a tab on a site that is not approved by its origin, without its title', async () => {
+        const foreign = addTab({ url: 'https://bank.example/account?id=42', title: 'Account 42 balance' });
+        approve = false;
+
+        await registry.call('tabs_close', { tabId: foreign.id }, context);
+
+        expect(asked.at(-1)!.summary).toBe('Close https://bank.example');
+    });
+
+    test('tabs_close lists the remaining tabs without titles or paths of sites that are not approved', async () => {
+        const wandered = await tabThatWandered();
+        const other = body(await registry.call('tabs_create', { url: 'https://shop.example/item' }, context)).tabId;
+
+        const result = body(await registry.call('tabs_close', { tabId: other }, context));
+
+        expect(result.tabs).toEqual([{ tabId: wandered, origin: 'https://bank.example', active: false, note: NOTE }]);
+    });
+
+    test('the environment line of a tab shows its origin only until the site is approved', async () => {
+        const wandered = await tabThatWandered();
+
+        expect(await tabLine(await chrome.tabs.get(wandered))).toBe(`${wandered} https://bank.example (${NOTE})`);
+        fake.session.approvedOrigins = ['https://bank.example'];
+        expect(await tabLine(await chrome.tabs.get(wandered))).toBe(`${wandered} "Account 42 balance" https://bank.example/account?id=42`);
+        expect(await tabLine(undefined)).toBe('none');
+    });
 });

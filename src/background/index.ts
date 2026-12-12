@@ -6,7 +6,7 @@ import { computer } from '../tools/computer.ts';
 import { formInput } from '../tools/form.ts';
 import { PAGE_TOOLS } from '../tools/page.ts';
 import { ToolError, ToolRegistry, type AskRequest, type ConfirmRequest, type ToolContext } from '../tools/registry.ts';
-import { TAB_TOOLS } from '../tools/tabs.ts';
+import { TAB_TOOLS, tabLine } from '../tools/tabs.ts';
 import { webFetch, webSearch } from '../tools/web.ts';
 import { PANEL_PORT, type BridgeStatus, type PanelToBackground } from '../shared/messages.ts';
 import { DEFAULT_SETTINGS, loadSettings, type Settings } from '../shared/settings.ts';
@@ -98,15 +98,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === 'bridge') settingsReady.then(() => bridge.ensure());
 });
 
-function tabLine(tab: chrome.tabs.Tab | undefined) {
-    return tab ? `${tab.id} "${tab.title ?? ''}" ${tab.url ?? ''}` : 'none';
-}
-
 async function describeEnvironment() {
     const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     return [
-        `Current session tab: ${tabLine(await sessionTab())}`,
-        `User's active tab: ${tabLine(active)}`,
+        `Current session tab: ${await tabLine(await sessionTab())}`,
+        `User's active tab: ${await tabLine(active)}`,
         `Attached files: ${attachmentNames().join(', ') || 'none'}`,
         `Date: ${new Date().toString()}`,
     ].join('\n');

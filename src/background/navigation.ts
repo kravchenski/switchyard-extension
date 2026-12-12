@@ -1,13 +1,14 @@
 import { ToolError, type ToolContext } from '../tools/registry.ts';
 import { cdp } from './debugger.ts';
 import { isScriptable, originOf, waitForLoad, type WorkTab } from './session.ts';
+import { tabLabel } from './permissions.ts';
 
 const START_TIMEOUT_MS = 2_000;
 
 type Outcome = 'started' | 'dialog' | 'quiet';
 
-function confirmLeaving(tab: WorkTab, context: Pick<ToolContext, 'confirm'>) {
-    return context.confirm({ tool: 'navigate', summary: `Leave "${tab.title ?? tab.url}" and discard its unsaved changes?`, origin: originOf(tab.url), sensitive: true });
+async function confirmLeaving(tab: WorkTab, context: Pick<ToolContext, 'confirm'>) {
+    return context.confirm({ tool: 'navigate', summary: `Leave ${await tabLabel(tab)} and discard its unsaved changes?`, origin: originOf(tab.url), sensitive: true });
 }
 
 export async function leaveAndLoad(tab: WorkTab, start: () => Promise<unknown>, force: boolean, context: Pick<ToolContext, 'confirm'>) {
