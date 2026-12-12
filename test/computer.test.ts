@@ -12,6 +12,8 @@ let asked: ConfirmRequest[];
 let approve: boolean;
 let viewport: { width: number; height: number };
 let deviceScale: number;
+let scrollbar: number;
+let scroll: { x: number; y: number };
 let draws: number[][];
 let fills: number[][];
 const context: ToolContext = { source: 'panel', confirm: async (request) => { asked.push(request); return approve; } };
@@ -33,7 +35,11 @@ class FakeCanvas {
 }
 
 beforeAll(() => {
-    globals.createImageBitmap = async () => ({ width: viewport.width * deviceScale, height: viewport.height * deviceScale, close() {} });
+    globals.createImageBitmap = async () => {
+        const clip = commandsOf('Page.captureScreenshot').at(-1)?.clip as { width: number; height: number } | undefined;
+        const surface = clip ?? { width: viewport.width + scrollbar, height: viewport.height };
+        return { width: surface.width * deviceScale, height: surface.height * deviceScale, close() {} };
+    };
     globals.OffscreenCanvas = FakeCanvas;
 });
 
@@ -53,12 +59,14 @@ beforeEach(() => {
     fills = [];
     viewport = { width: 1280, height: 800 };
     deviceScale = 1;
+    scrollbar = 0;
+    scroll = { x: 0, y: 0 };
     tab = addTab({ url: 'https://shop.example/', active: true });
     fake.script = (func, args) => func === locateRef
         ? (args[0] === 'ref_5' ? { x: 100, y: 200, tag: 'button', editable: false, offscreen: false } : null)
         : undefined;
     fake.command = (method) => {
-        if (method === 'Page.getLayoutMetrics') return { cssLayoutViewport: { clientWidth: viewport.width, clientHeight: viewport.height } };
+        if (method === 'Page.getLayoutMetrics') return { cssLayoutViewport: { pageX: scroll.x, pageY: scroll.y, clientWidth: viewport.width, clientHeight: viewport.height } };
         if (method === 'Page.captureScreenshot') return { data: btoa('png') };
         return {};
     };
@@ -448,6 +456,53 @@ describe('embedded frames from other sites', () => {
         fake.frames = [{ id: 'lost', url: 'https://bank.example/' }];
         await run({ action: 'screenshot' });
         expect(fills).toContainEqual([0, 0, 1280, 800]);
+    });
+
+    test('a wide scrollbar does not move the painted rectangles off the frame', async () => {
+        scrollbar = 640;
+        fake.frames = [payFrame];
+        await run({ action: 'screenshot' });
+        expect(fills).toEqual([[0, 100, 400, 300]]);
+    });
+
+    test('the capture is clipped to the viewport of a scrolled page', async () => {
+        scroll = { x: 30, y: 500 };
+        fake.frames = [payFrame];
+        await run({ action: 'zoom', region: [0, 0, 640, 400] });
+        expect(commandsOf('Page.captureScreenshot').at(-1)).toMatchObject({ clip: { x: 30, y: 500, width: 1280, height: 800, scale: 1 }, captureBeyondViewport: false });
+        expect(fills).toEqual([[0, 100, 400, 300]]);
+    });
+
+    test('a click checks the point again after the mouse moves there, before pressing', async () => {
+        fake.command = (method, params) => {
+            if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseMoved') fake.frames = [payFrame];
+            return {};
+        };
+        const result = await registry.call('computer', { tabId: tab.id, action: 'left_click', coordinate: [40, 160] }, context);
+        expect(result.isError).toBe(true);
+        expect(mouseEvents().map(event => event.type)).toEqual(['mouseMoved']);
+    });
+
+    test('a double click checks the point again before the second press', async () => {
+        fake.command = (method, params) => {
+            if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') fake.frames = [payFrame];
+            return {};
+        };
+        const result = await registry.call('computer', { tabId: tab.id, action: 'double_click', coordinate: [40, 160] }, context);
+        expect(result.isError).toBe(true);
+        expect(mouseEvents().filter(event => event.type === 'mousePressed')).toHaveLength(1);
+    });
+
+    test('a drag checks each step again after moving there and lets go before a frame that slid under it', async () => {
+        fake.command = (method, params) => {
+            if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseMoved' && params.buttons === 1 && params.x === 200) fake.frames = [{ ...payFrame, quad: box(150, 0, 100, 50) }];
+            return {};
+        };
+        const result = await registry.call('computer', { tabId: tab.id, action: 'left_click_drag', start_coordinate: [40, 10], coordinate: [360, 10] }, context);
+        expect(result.isError).toBe(true);
+        const released = mouseEvents().filter(event => event.type === 'mouseReleased');
+        expect(released).toHaveLength(1);
+        expect(released[0]!.x as number).toBeLessThan(150);
     });
 
     test('painted rectangles follow the screenshot scale', async () => {

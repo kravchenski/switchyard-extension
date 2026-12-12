@@ -3,7 +3,7 @@ import { blockedAreas, type Box } from '../background/frames.ts';
 import { overlayAreas } from '../background/presence.ts';
 import { currentTab, type SiteGrant } from '../background/permissions.ts';
 import type { Point } from './input.ts';
-import { viewportSize } from './input.ts';
+import { layoutViewport } from './input.ts';
 import { json, ToolError, type ToolResult } from './registry.ts';
 
 const MAX_EDGE = 1568;
@@ -31,9 +31,10 @@ export async function toViewport(tabId: number, [x, y]: [number, number]): Promi
 async function capture(grant: SiteGrant) {
     const tab = await currentTab(grant);
     if (!tab.active) await chrome.tabs.update(tab.id, { active: true });
-    const viewport = await viewportSize(tab);
+    const { pageX, pageY, ...viewport } = await layoutViewport(tab);
     const before = await blockedAreas(grant, viewport);
-    const shot = await cdp<{ data: string }>(tab.id, 'Page.captureScreenshot', { format: 'png' });
+    const clip = { x: pageX, y: pageY, width: viewport.width, height: viewport.height, scale: 1 };
+    const shot = await cdp<{ data: string }>(tab.id, 'Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false });
     const after = await blockedAreas(grant, viewport);
     const overlay = await overlayAreas(tab);
     const frames = [...new Map([...before, ...after].map(area => [JSON.stringify(area), area])).values()];

@@ -42,9 +42,15 @@ export async function settle(tab: WorkTab) {
     if (current?.status === 'loading') await waitForLoad(tab.id, 10_000);
 }
 
+/** The layout viewport in CSS pixels, without scrollbars, and where it sits on the page. */
+export async function layoutViewport(tab: WorkTab) {
+    const { cssLayoutViewport: layout } = await cdp<{ cssLayoutViewport: { pageX?: number; pageY?: number; clientWidth: number; clientHeight: number } }>(tab.id, 'Page.getLayoutMetrics');
+    return { pageX: layout.pageX ?? 0, pageY: layout.pageY ?? 0, width: layout.clientWidth, height: layout.clientHeight };
+}
+
 export async function viewportSize(tab: WorkTab) {
-    const metrics = await cdp<{ cssLayoutViewport: { clientWidth: number; clientHeight: number } }>(tab.id, 'Page.getLayoutMetrics');
-    return { width: metrics.cssLayoutViewport.clientWidth, height: metrics.cssLayoutViewport.clientHeight };
+    const { width, height } = await layoutViewport(tab);
+    return { width, height };
 }
 
 async function mouse(tab: WorkTab, type: string, point: Point, extra: Record<string, unknown> = {}) {
@@ -63,6 +69,7 @@ export async function clickAt(grant: SiteGrant, point: Point, button: 'left' | '
     const tab = await arriveAt(grant, point, true);
     await mouse(tab, 'mouseMoved', point, { modifiers });
     for (let count = 1; count <= clickCount; count++) {
+        await ensurePointFree(grant, point);
         await mouse(tab, 'mousePressed', point, { button, clickCount: count, modifiers });
         await mouse(tab, 'mouseReleased', point, { button, clickCount: count, modifiers });
     }
@@ -73,22 +80,31 @@ export async function hoverAt(grant: SiteGrant, point: Point) {
     await mouse(tab, 'mouseMoved', point);
 }
 
+async function freePoint(grant: SiteGrant, points: Point[]) {
+    for (const point of points) {
+        if (await ensurePointFree(grant, point).then(() => true, () => false)) return point;
+    }
+    return points.at(-1)!;
+}
+
 export async function dragBetween(grant: SiteGrant, from: Point, to: Point, modifiers: number) {
     const tab = await arriveAt(grant, from, false);
     await mouse(tab, 'mouseMoved', from, { modifiers });
+    await ensurePointFree(grant, from);
     await mouse(tab, 'mousePressed', from, { button: 'left', clickCount: 1, buttons: 1, modifiers });
-    let last = from;
+    const trail = [from];
     try {
         for (let step = 1; step <= DRAG_STEPS; step++) {
             const point = { x: from.x + (to.x - from.x) * step / DRAG_STEPS, y: from.y + (to.y - from.y) * step / DRAG_STEPS };
             await ensurePointFree(grant, point);
             await mouse(tab, 'mouseMoved', point, { button: 'left', buttons: 1, modifiers });
-            last = point;
+            await ensurePointFree(grant, point);
+            trail.unshift(point);
         }
         await pointAt(tab, to, true);
         await ensurePointFree(grant, to);
     } catch (error) {
-        await mouse(tab, 'mouseReleased', last, { button: 'left', clickCount: 1, modifiers });
+        await mouse(tab, 'mouseReleased', await freePoint(grant, trail), { button: 'left', clickCount: 1, modifiers });
         throw error;
     }
     await mouse(tab, 'mouseReleased', to, { button: 'left', clickCount: 1, modifiers });
