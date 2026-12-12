@@ -50,6 +50,19 @@ describe('web_fetch', () => {
         expect(fake.requests).toEqual([]);
     });
 
+    test('looks nothing up and requests nothing for a url the user declined', async () => {
+        fake.approve = false;
+        const calls: unknown[] = [];
+        WEB_IO.exa = async (_tool, args) => { calls.push(args); return '# Page\n\ntext'; };
+
+        const [page] = await fetchPages(['https://c2VjcmV0.x.evil.example/']);
+
+        expect(page.error).toContain('did not allow');
+        expect(fake.lookups).toEqual([]);
+        expect(fake.requests).toEqual([]);
+        expect(calls).toEqual([]);
+    });
+
     test('reads an approved url that no search returned', async () => {
         fake.pages = { 'https://other.example/': article('Other') };
 
@@ -315,7 +328,7 @@ describe('web_fetch with Exa as a second reader', () => {
         expect(calls).toEqual([]);
     });
 
-    test('refuses public names that resolve to a private address without asking, requesting or using Exa', async () => {
+    test('refuses public names that resolve to a private address after the user allowed them, without requesting or using Exa', async () => {
         fake.dns = { 'intra.attacker.example': [PUBLIC_IP, '10.0.0.1'], 'v6.attacker.example': ['fd00::1'], 'mapped.attacker.example': ['::ffff:7f00:1'] };
         const calls = exaReads('# Intranet\n\nsecret');
 
@@ -323,7 +336,7 @@ describe('web_fetch with Exa as a second reader', () => {
 
         expect(errors(pages)).toEqual([PRIVATE, PRIVATE, PRIVATE]);
         expect(fake.requests).toEqual([]);
-        expect(fake.confirms).toEqual([]);
+        expect(fake.confirms).toHaveLength(3);
         expect(calls).toEqual([]);
     });
 

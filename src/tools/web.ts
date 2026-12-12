@@ -243,10 +243,9 @@ async function planFetch(url: string, lookups: Lookups, context: ToolContext): P
     try {
         const target = navigationUrl(url);
         refusePrivate(target);
-        const route = await routeFor(target, lookups, context.signal);
         const shown = target.length > 200 ? `${target.slice(0, 200)}…` : target;
         if (!(await isSearchResultUrl(target))) await ensureUrlAllowed(target, 'web_fetch', `Open ${shown}`, context);
-        return { url, target, route };
+        return { url, target, route: await routeFor(target, lookups, context.signal) };
     } catch (error) {
         return { url, error: errorMessage(error) };
     }
