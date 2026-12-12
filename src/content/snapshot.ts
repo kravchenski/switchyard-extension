@@ -6,8 +6,8 @@ export interface SnapshotOptions {
     maxChars: number;
     depth?: number;
     rootRef?: string;
-    query?: string;
-    limit?: number;
+    /** Return every visible control, heading and image as a find candidate instead of an outline. */
+    candidates?: boolean;
     /** Briefly let action-triggered rendering and lazy loading finish before reading. */
     settle?: boolean;
 }
@@ -20,6 +20,26 @@ export interface Snapshot {
     truncated: boolean;
     totalChars: number;
     missingRef?: boolean;
+    candidates?: FindCandidate[];
+}
+
+export interface FindCandidate {
+    ref: string;
+    role: string;
+    name: string;
+    line: string;
+    interactive: boolean;
+    inViewport: boolean;
+    placeholder?: string;
+    label?: string;
+    title?: string;
+    aria?: string;
+    text?: string;
+    nearby?: string;
+    type?: string;
+    attributes?: string;
+    value?: string;
+    href?: string;
 }
 
 export async function snapshotPage(options: SnapshotOptions): Promise<Snapshot> {
@@ -240,11 +260,27 @@ export async function snapshotPage(options: SnapshotOptions): Promise<Snapshot> 
     };
     const maxDepth = options.depth ?? Number.POSITIVE_INFINITY;
 
-    if (options.query) {
-        const needle = options.query.toLowerCase();
-        const matches: { element: Element; role: string; score: number }[] = [];
+    if (options.candidates) {
+        const MAX_CANDIDATES = 3000;
+        const CONTAINERS = 'li, article, section, fieldset, form, tr, [role="listitem"], [role="row"], [role="group"], [role="dialog"], [role="article"]';
+        const attribute = (element: Element, name: string) => element.getAttribute(name) || undefined;
+        const joined = (...parts: (string | null | undefined)[]) => clean(parts.filter(Boolean).join(' '), 160) || undefined;
+        const labelText = (element: Element) => {
+            const labels = (element as HTMLInputElement).labels;
+            if (labels?.length) return joined(...[...labels].map(label => label.textContent));
+            return joined(element.closest('label')?.textContent);
+        };
+        const nearbyText = (element: Element) => {
+            const container = element.parentElement?.closest(CONTAINERS);
+            const heading = container?.querySelector('h1, h2, h3, h4, h5, h6, legend, [role="heading"], caption');
+            const previous = element.previousElementSibling;
+            return joined(previous && !isInteractive(previous, roleOf(previous)) ? clean(previous.textContent, 60) : '', clean(heading?.textContent, 100));
+        };
+        const describedBy = (element: Element) => (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean)
+            .map(id => document.getElementById(id)?.textContent ?? '').join(' ');
+        const found: FindCandidate[] = [];
         eachElement((element) => {
-            if (SKIP_TAGS.has(element.tagName.toUpperCase())) return;
+            if (found.length >= MAX_CANDIDATES || SKIP_TAGS.has(element.tagName.toUpperCase())) return;
             const role = roleOf(element);
             const interactive = isInteractive(element, role);
             if (!interactive && role !== 'heading' && role !== 'img') return;
@@ -254,20 +290,29 @@ export async function snapshotPage(options: SnapshotOptions): Promise<Snapshot> 
                 ancestor = ancestor.parentElement ?? (ancestor.getRootNode() instanceof ShadowRoot ? (ancestor.getRootNode() as ShadowRoot).host : null);
             }
             if (!isVisible(element)) return;
-            const haystack = [
-                nameOf(element, role || 'button'),
-                element.getAttribute('placeholder'),
-                element.getAttribute('aria-label'),
-                element.id,
-                element.getAttribute('name'),
-                ownText(element),
-            ].join(' ').toLowerCase();
-            if (!haystack.includes(needle)) return;
-            matches.push({ element, role, score: interactive ? 0 : 1 });
+            const rect = element.getBoundingClientRect();
+            const secret = element instanceof HTMLInputElement && element.type === 'password';
+            const value = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : '';
+            found.push({
+                ref: refOf(element),
+                role: role || (interactive ? 'button' : element.tagName.toLowerCase()),
+                name: nameOf(element, role || 'button'),
+                line: describe(element, role),
+                interactive,
+                inViewport: rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth,
+                placeholder: attribute(element, 'placeholder'),
+                label: labelText(element),
+                title: attribute(element, 'title'),
+                aria: joined(attribute(element, 'aria-label'), attribute(element, 'aria-description'), describedBy(element)),
+                text: joined(ownText(element, 160)),
+                nearby: nearbyText(element),
+                type: element instanceof HTMLInputElement ? element.type : undefined,
+                attributes: joined(element.id, attribute(element, 'name'), attribute(element, 'data-testid'), attribute(element, 'autocomplete')),
+                value: !secret && value ? clean(value, 60) : undefined,
+                href: element instanceof HTMLAnchorElement ? clean(element.getAttribute('href'), 120) : undefined,
+            });
         });
-        matches.sort((a, b) => a.score - b.score);
-        for (const match of matches.slice(0, options.limit ?? 20)) push(describe(match.element, match.role));
-        if (!lines.length) push(`No visible elements match ${JSON.stringify(options.query)}`);
+        return { url: location.href, title: document.title, viewport, text: '', truncated: false, totalChars: 0, candidates: found };
     } else {
         const walk = (node: Element, depth: number) => {
             if (depth > maxDepth || SKIP_TAGS.has(node.tagName.toUpperCase())) return;
