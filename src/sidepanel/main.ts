@@ -413,6 +413,7 @@ function closeModelMenu() {
 function showBridge(status: BridgeStatus) {
     bridgeStatus.hidden = !status.enabled;
     bridgeStatus.textContent = status.connected ? 'MCP' : 'MCP offline';
+    bridgeStatus.className = `chip ${status.connected ? 'ok' : 'error'}`;
     bridgeStatus.title = status.connected
         ? 'Coding agents can use this browser through Switchyard'
         : `${status.error ?? 'Switchyard is not reachable'}. Retrying.`;
