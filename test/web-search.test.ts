@@ -121,6 +121,17 @@ describe('web_search', () => {
         expect(result.skipped).toEqual([{ engine: 'google', reason: 'Failed to fetch' }]);
     });
 
+    test('names the status of an engine that refused the request without a block page', async () => {
+        fake.pages = { 'https://www.google.com/search': GOOGLE_CONSENT, 'https://html.duckduckgo.com/html/': { body: '<title>DuckDuckGo</title><p>Privacy</p>', status: 403 }, 'https://www.bing.com/search': BING_RESULTS };
+
+        const result = body(await registry.call('web_search', { query: 'tides' }, context()));
+
+        expect(result.skipped).toEqual([
+            { engine: 'google', reason: 'consent page' },
+            { engine: 'duckduckgo', reason: 'The search engine answered HTTP 403' },
+        ]);
+    });
+
     test('gives up on an engine that does not answer in time', async () => {
         WEB_TIMEOUTS.searchMs = 20;
         fake.pages = { 'https://www.google.com/search': { hang: true }, 'https://html.duckduckgo.com/html/': DUCK_RESULTS };

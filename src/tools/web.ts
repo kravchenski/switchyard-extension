@@ -90,7 +90,9 @@ function searchWith(engine: Engine, request: SearchRequest, stop: AbortSignal | 
             signal,
         });
         const html = await readText(response);
-        return readResults(engine, await WEB_IO.parse(html, response.url || url), html);
+        const page = readResults(engine, await WEB_IO.parse(html, response.url || url), html);
+        if (!response.ok && !page.results.length && !page.blocked) throw new ToolError(`The search engine answered HTTP ${response.status}`);
+        return page;
     });
 }
 
